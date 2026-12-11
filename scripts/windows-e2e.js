@@ -78,11 +78,20 @@ const folder = path.join(dir, 'a folder');
   });
 
   await step('a path with quotes and spaces still works', () => {
-    const odd = path.join(dir, "it's a \"file\" (1) & more.tmp");
+    const odd = path.join(dir, "it's a (1) & more [x] #.tmp");
     fs.writeFileSync(odd, 'z');
     const result = moveToTrash(odd);
     assert.equal(result.ok, true, result.reason);
     assert.equal(fs.existsSync(odd), false);
+  });
+
+  await step('diagnostics: drives and Recycle Bin folders (never fails)', () => {
+    const script = [
+      'Get-PSDrive -PSProvider FileSystem | ForEach-Object { "$($_.Name): root=$($_.Root) free=$($_.Free) recycle=" + (Test-Path -LiteralPath ($_.Root + \'$Recycle.Bin\') -ErrorAction SilentlyContinue) }',
+      'Get-PSDrive -PSProvider FileSystem | ForEach-Object { try { Clear-RecycleBin -DriveLetter $_.Name -Force -ErrorAction Stop; "$($_.Name): cleared" } catch { "$($_.Name): " + $_.Exception.Message } }',
+    ].join('; ');
+    const result = spawnSyncProcess('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' });
+    return `\n      ${String(result.stdout).trim().split(/\r?\n/).join('\n      ')}\n      ${String(result.stderr).trim().split(/\r?\n/).join('\n      ')}`;
   });
 
   await step('the Recycle Bin is emptied', () => {

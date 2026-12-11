@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { pruneItems } = require('../src/disk/prune');
 const { readPruneLog } = require('../src/disk/audit');
 const { scanAll, scanProjects, discoverProjects } = require('../src/disk/scan');
@@ -11,6 +12,7 @@ const {
   assertRemovable, isGitIgnored, lastCommitAgeDays, protectedReason,
 } = require('../src/disk/safety');
 const { moveToTrash, WINDOWS_SCRIPT } = require('../src/disk/trash');
+const { WINDOWS_SCRIPT: EMPTY_SCRIPT } = require('../src/disk/trashbin');
 const {
   git, gitRepo, tempDir, writeFile,
 } = require('./helpers');
@@ -227,6 +229,23 @@ test('the Trash gives a free name and the Windows script never contains the path
   assert.ok(calls[0].args.every((arg) => !arg.includes('calc')));
   assert.equal(calls[0].options.env.DEVCMD_TRASH_PATH.includes('calc'), true);
   assert.match(WINDOWS_SCRIPT, /\$env:DEVCMD_TRASH_PATH/);
+});
+
+// The script is joined with "; ", so a "; else" would make PowerShell run `else` as a command (this
+// shipped once: every file failed to reach the Recycle Bin on Windows). Real PowerShell is used when
+// the machine has it (the CI runners do); the pattern check runs everywhere.
+test('the Windows PowerShell scripts are valid PowerShell', (t) => {
+  assert.doesNotMatch(WINDOWS_SCRIPT, /[;}]\s*;\s*else\b/);
+  const shell = ['pwsh', 'powershell.exe', 'powershell'].find((name) => spawnSync(name, ['-NoProfile', '-Command', '1'], { encoding: 'utf8' }).status === 0);
+  if (!shell) {
+    t.diagnostic('no PowerShell here: only the pattern check ran');
+    return;
+  }
+  for (const script of [WINDOWS_SCRIPT, EMPTY_SCRIPT]) {
+    const parse = '$e = $null; $t = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($env:SCRIPT_TEXT, [ref]$t, [ref]$e); if ($e.Count -gt 0) { $e | ForEach-Object { $_.Message }; exit 1 }';
+    const result = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-Command', parse], { encoding: 'utf8', env: { ...process.env, SCRIPT_TEXT: script } });
+    assert.equal(result.status, 0, `${script}\n${result.stdout}${result.stderr}`);
+  }
 });
 
 test('the deny list stops a deletion even when an item asks for it', async () => {

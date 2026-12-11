@@ -88,3 +88,17 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node scripts/macos-e2e.js
+
+  windows-e2e:
+    # The Windows runner is a real Windows machine: the Recycle Bin features run here for real
+    # (PowerShell, the Recycle Bin). See scripts/windows-e2e.js.
+    name: Windows Recycle Bin end to end
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22.x
+          cache: npm
+      - run: npm ci
+      - run: node scripts/windows-e2e.js

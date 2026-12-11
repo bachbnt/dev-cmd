@@ -156,20 +156,24 @@ test('only a plain --short call is cached', () => {
 
 test('dev ai --short is answered from the cache on the second call, and --dry-run skips it', () => {
   const { home, env } = tempHome();
+  // A request logged right now, so that "today" has a cost whatever day the test runs.
   const logs = tempDir();
-  fs.cpSync(path.join(FIXTURES, 'claude'), path.join(logs, 'claude'), { recursive: true });
-  fs.cpSync(path.join(FIXTURES, 'codex'), path.join(logs, 'codex'), { recursive: true });
+  const request = {
+    type: 'assistant', timestamp: new Date().toISOString(), cwd: '/home/u/app', sessionId: 's', requestId: 'r1',
+    message: { id: 'm1', model: 'claude-sonnet-5-5', usage: { input_tokens: 1_000_000, output_tokens: 100_000 } },
+  };
+  writeFile(path.join(logs, 'claude', 'app', 's.jsonl'), `${JSON.stringify(request)}\n`);
+  fs.mkdirSync(path.join(logs, 'codex'));
   const args = ['--short', '--claude-dir', path.join(logs, 'claude'), '--codex-dir', path.join(logs, 'codex')];
   const run = (extra = []) => spawnSync(process.execPath, [path.join(root, 'dev'), 'ai', ...args, ...extra], { encoding: 'utf8', env });
 
   const first = run();
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stdout, /this month/);
+  assert.match(first.stdout, /^\$[1-9]/, 'the request costs dollars');
   assert.ok(fs.existsSync(path.join(home, '.devcmd', 'ai-short-cache.json')));
 
   // With the logs gone, only the cache can still produce the same line.
   fs.rmSync(path.join(logs, 'claude'), { recursive: true });
-  fs.rmSync(path.join(logs, 'codex'), { recursive: true });
   const second = run();
   assert.equal(second.status, first.status);
   assert.equal(second.stdout, first.stdout);

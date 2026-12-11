@@ -14,12 +14,14 @@ const { spawnSyncProcess } = require('../runner/spawn');
 //   Windows  Recycle Bin through PowerShell; the path travels in an environment variable, so no
 //            quoting rule can turn it into script text
 
+// Statements are joined with "; ", so `if ... { } else { }` must be ONE statement on one line: a
+// "; " between the closing brace and `else` makes PowerShell run `else` as a command and fail.
 const WINDOWS_SCRIPT = [
+  '$ErrorActionPreference = "Stop"',
   '$Path = $env:DEVCMD_TRASH_PATH',
   'Add-Type -AssemblyName Microsoft.VisualBasic',
   '$item = Get-Item -LiteralPath $Path -Force',
-  'if ($item.PSIsContainer) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($Path, "OnlyErrorDialogs", "SendToRecycleBin") }',
-  'else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($Path, "OnlyErrorDialogs", "SendToRecycleBin") }',
+  'if ($item.PSIsContainer) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($Path, "OnlyErrorDialogs", "SendToRecycleBin") } else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($Path, "OnlyErrorDialogs", "SendToRecycleBin") }',
 ].join('; ');
 
 function freeName(directory, name, fsImpl) {

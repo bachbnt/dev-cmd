@@ -58,6 +58,48 @@ test('--since and --until belong to report and --history; bad input is explained
   assert.equal(before.total.requests, 0);
 });
 
+test('read-only history backfills older dates in memory before the first snapshot', async () => {
+  const home = tempDir();
+  const args = ['--history', '--since', '2026-11-01', '--until', '2026-11-30'];
+  for (const flag of ['--dry-run', '--no-snapshot']) {
+    const ctx = context([...args, flag], { home });
+    ctx.now = fakeClock('2026-12-15T12:00:00Z').now;
+    const { report } = await collectAi(ctx);
+    assert.equal(report.total.requests, 9);
+    assert.equal(fs.existsSync(getPaths(home).aiDailyFile), false);
+    if (flag === '--dry-run') assert.equal(fs.existsSync(getPaths(home).root), false);
+  }
+});
+
+test('live reports without snapshot writes skip daily and imported history', async (t) => {
+  const home = tempDir();
+  const paths = getPaths(home);
+  await collectAi(context([], { home }));
+  const read = t.mock.method(fs, 'readFileSync');
+  const list = t.mock.method(fs, 'readdirSync');
+  for (const flag of ['--dry-run', '--no-snapshot']) {
+    const { report } = await collectAi(context([flag], { home }));
+    assert.equal(report.total.requests, 9);
+  }
+  assert.ok(!read.mock.calls.some((call) => call.arguments[0] === paths.aiDailyFile));
+  assert.ok(!list.mock.calls.some((call) => call.arguments[0] === paths.aiImportedDir));
+});
+
+test('history covers all saved months by default and applies explicit date bounds', async () => {
+  const home = tempDir();
+  await collectAi(context([], { home }));
+  const all = context(['--history'], { home });
+  all.now = fakeClock('2026-12-15T12:00:00Z').now;
+  assert.equal((await collectAi(all)).report.total.requests, 9);
+  const bounds = ['--history', '--since', '2026-11-05', '--until', '2026-11-06'];
+  for (const args of [bounds, ['month', ...bounds]]) {
+    const { report } = await collectAi(context(args, { home }));
+    assert.equal(report.total.requests, 0);
+  }
+  const relative = await collectAi(context(['--history', '--since', '7d'], { home }));
+  assert.equal(relative.report.since, '2026-11-03');
+});
+
 test('the first run records daily totals; a later run never replaces a day with a smaller number', async () => {
   const home = tempDir();
   const paths = getPaths(home);

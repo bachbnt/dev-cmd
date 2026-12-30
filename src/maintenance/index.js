@@ -61,7 +61,9 @@ function planClear(task, { fsImpl = fs, homeDir, platform = process.platform, no
     }
     if (clearable(task, name, stat, now)) eligible.push(full);
   }
-  const plans = eligible.map((target) => planElevatedRemoval(target, { fsImpl, homeDir, platform }));
+  const plans = eligible.map((target) => planElevatedRemoval(target, {
+    allowedRoot: task.removeChildrenOf, fsImpl, homeDir, platform,
+  }));
   return {
     commands: combineRemovals(plans),
     paths: plans.filter((plan) => plan.ok).map((plan) => plan.path),

@@ -72,6 +72,10 @@ test('aiTools is the default tool list; --tool still wins; the budget follows ai
   assert.deepEqual(chosen.rows.map((row) => row.key), ['claude']);
   const budget = (await collectAi(context(['--check'], { config: { aiTools: ['codex'], aiBudget: 1 } }))).budget;
   assert.ok(Math.abs(budget.month_usd - 0.01388) < 1e-9, budget.month_usd);
+  const both = await collectAi(context(['--by', 'tool', '--tool', 'claude'], { config: { aiTools: ['codex'], aiBudget: 1 } }));
+  assert.deepEqual(both.report.rows.map((row) => row.key), ['claude']);
+  assert.equal(both.report.total.requests, 5);
+  assert.deepEqual(both.budget, budget);
   const tools = (await collectAi(context(['--tools'], { config: { aiTools: ['codex'] } }))).data;
   assert.deepEqual(tools.filter((source) => source.enabled).map((source) => source.tool), ['codex']);
 });

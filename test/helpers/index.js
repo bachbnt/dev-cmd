@@ -53,7 +53,11 @@ function gitRepo(dir, { files = {}, ignore = [], commitDate = '2020-01-01T00:00:
   git(dir, ['config', 'user.name', 'Test']);
   git(dir, ['config', 'commit.gpgsign', 'false']);
   writeFile(path.join(dir, '.gitignore'), `${ignore.join('\n')}\n`);
-  for (const [name, content] of Object.entries(files)) writeFile(path.join(dir, name), content);
+  const date = new Date(commitDate);
+  for (const [name, content] of Object.entries(files)) {
+    const file = writeFile(path.join(dir, name), content);
+    fs.utimesSync(file, date, date);
+  }
   git(dir, ['add', '-A']);
   git(dir, ['commit', '-q', '-m', 'init'], { GIT_AUTHOR_DATE: commitDate, GIT_COMMITTER_DATE: commitDate });
   return dir;

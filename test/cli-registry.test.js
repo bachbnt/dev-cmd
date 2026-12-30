@@ -52,6 +52,8 @@ test('constants are derived from the registry', () => {
 
 test('help lists every visible command and every documented option', () => {
   const help = captureHelp();
+  for (const name of ['angular', 'go', 'rust']) assert.match(help, new RegExp(`^  ${name}\\s`, 'm'));
+  assert.match(help, /alias: golang/);
   for (const command of COMMANDS.filter((entry) => entry.section)) {
     assert.match(help, new RegExp(`^  ${command.name}\\s`, 'm'), `help is missing ${command.name}`);
   }
@@ -61,6 +63,7 @@ test('help lists every visible command and every documented option', () => {
 test('completion offers every registered command and every option', () => {
   for (const shell of ['bash', 'zsh']) {
     const script = getCompletion(shell, frameworkDefinitions, builtInOpenerRegistry);
+    for (const name of ['angular', 'go', 'golang', 'rust']) assert.match(script, new RegExp(`\\b${name}\\b`));
     for (const command of COMMANDS) assert.ok(script.includes(command.name), `${shell} completion is missing ${command.name}`);
     for (const option of completionOptions()) assert.ok(script.includes(option), `${shell} completion is missing ${option}`);
   }

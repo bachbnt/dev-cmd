@@ -8,6 +8,7 @@ const { platformSupport } = require('../src/apps');
 const macos = require('../src/apps/macos');
 const { pruneItems } = require('../src/disk/prune');
 const { scanAppCaches } = require('../src/disk/appcaches');
+const { collectPrune, handlePrune } = require('../src/handlers/prune');
 const { tempDir, writeFile } = require('./helpers');
 
 // A fake macOS home: ~/Applications/Fake.app and the files it leaves in ~/Library. `plutil` and
@@ -32,6 +33,35 @@ function fakeMac({ running = [] } = {}) {
   };
   return { home, app, library, spawnSync };
 }
+
+test('Homebrew --zap requires separate interactive consent, even with --yes', async () => {
+  const { home, spawnSync } = fakeMac();
+  const calls = [];
+  const context = {
+    positionals: ['apps', 'Fake'], platform: 'darwin', homeDir: home,
+    spawnSync(exe, args) {
+      if (exe === 'brew' && args[0] === 'uninstall') calls.push(args);
+      return spawnSync(exe, args);
+    },
+  };
+  await collectPrune({ ...context, options: { yes: true, dryRun: true } });
+  assert.deepEqual(calls, []);
+  await collectPrune({ ...context, options: { yes: true } });
+  const plain = ['uninstall', '--cask', 'fake'];
+  assert.deepEqual(calls, [plain]);
+  for (const answer of ['cancel', false, true]) {
+    const prompts = [];
+    const p = {
+      note() {}, outro() {}, log: { info() {} }, isCancel: (value) => value === 'cancel',
+      confirm({ message }) { prompts.push(message); return prompts.length === 1 ? answer : true; },
+    };
+    await handlePrune({ ...context, options: {}, p, isTTY: true });
+    assert.match(prompts[0], /--zap.*shared/);
+    if (answer === 'cancel') assert.equal(prompts.length, 1);
+    else assert.equal(prompts[1].includes('--zap'), answer);
+  }
+  assert.deepEqual(calls, [plain, plain, ['uninstall', '--cask', '--zap', 'fake']]);
+});
 
 test('apps are listed with their bundle id', () => {
   const { home, spawnSync } = fakeMac();

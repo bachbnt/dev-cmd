@@ -106,21 +106,26 @@ test('--yes cannot replace the elevation prompt: administrator tasks do not run 
 });
 
 test('root removal refuses protected paths, user-writable parents, and links; it builds /bin/rm with a real path', () => {
-  assert.equal(planElevatedRemoval('/usr/bin/true', { platform: 'darwin', fsImpl: { realpathSync: (file) => file } }).ok, false);
-  assert.equal(planElevatedRemoval('/etc', { platform: 'darwin', fsImpl: { realpathSync: (file) => file } }).ok, false);
-  assert.match(planElevatedRemoval('/Library/Apple/x', { platform: 'darwin', fsImpl: { realpathSync: (file) => file, lstatSync: () => ({ uid: 0, mode: 0o755 }) } }).reason, /protected|never removed/);
+  const owned = (uid, mode) => ({ lstatSync: () => ({ uid, mode }), realpathSync: (file) => file });
+  for (const target of ['/usr/bin/true', '/etc', '/Library/Apple/x']) {
+    const plan = planElevatedRemoval(target, { platform: 'darwin', fsImpl: owned(0, 0o755) });
+    assert.match(plan.reason, /protected|never removed/);
+    assert.equal(plan.command, undefined);
+  }
   assert.match(planElevatedRemoval('C:\\x', { platform: 'win32' }).reason, /Windows/);
   assert.match(planElevatedRemoval(path.join(tempDir(), 'none'), { platform: 'linux' }).reason, /does not exist/);
 
-  const owned = (uid, mode) => ({ lstatSync: () => ({ uid, mode }), realpathSync: (file) => file });
   assert.equal(parentsAreTrusted('/a/b/c', owned(0, 0o755)).ok, true);
   assert.match(parentsAreTrusted('/a/b/c', owned(501, 0o755)).reason, /not owned by root/);
   assert.match(parentsAreTrusted('/a/b/c', owned(0, 0o775)).reason, /someone other than root/);
   assert.match(parentsAreTrusted('/a/b/c', owned(0, 0o757)).reason, /someone other than root/);
 
   const fake = { ...owned(0, 0o755), realpathSync: (file) => (file === '/Library/Logs/old' ? '/private/var/old' : file) };
-  const plan = planElevatedRemoval('/Library/Logs/old', { platform: 'darwin', fsImpl: fake, homeDir: '/Users/a' });
-  assert.deepEqual(plan.command, { executable: '/bin/rm', args: ['-rf', '--', '/private/var/old'] });
+  const options = { platform: 'darwin', fsImpl: fake, homeDir: '/Users/a' };
+  assert.equal(planElevatedRemoval('/Library/Logs/old', options).ok, false);
+  const plan = planElevatedRemoval('/Library/Logs/other', options);
+  assert.deepEqual(plan.command, { executable: '/bin/rm', args: ['-rf', '--', '/Library/Logs/other'] });
+  assert.equal(planElevatedRemoval('/Library/Logs/other', { ...options, allowedRoot: '/Library/Caches' }).ok, false);
 });
 
 test('a user-owned folder is never removed as root, because a parent is not owned by root', () => {
@@ -160,12 +165,26 @@ function fakeTree(entries) {
     const entry = entries[file];
     if (!entry) throw new Error(`no ${file}`);
     return {
-      uid: entry.uid, mode: entry.mode, mtimeMs: entry.mtimeMs ?? 0, isSymbolicLink: () => false, isFile: () => Boolean(entry.file),
+      uid: entry.uid, mode: entry.mode, mtimeMs: entry.mtimeMs ?? 0, isSymbolicLink: () => Boolean(entry.link), isFile: () => Boolean(entry.file),
     };
   };
   const children = (dir) => Object.keys(entries).filter((file) => path.posix.dirname(file) === dir).map((file) => path.posix.basename(file));
   return { lstatSync: stat, realpathSync: (file) => file, readdirSync: children };
 }
+
+test('maintenance refuses links and user-owned entries even in a root-only folder', () => {
+  const root = { uid: 0, mode: 0o755 };
+  const tree = fakeTree({
+    '/': root, '/Library': root, '/Library/Caches': root,
+    '/Library/Caches/Link': { ...root, link: true },
+    '/Library/Caches/Mine': { ...root, uid: 501 },
+    '/Library/Caches/Keep': root,
+  });
+  const task = listTasks({ platform: 'darwin' }).find((t) => t.id === 'clear-system-caches');
+  const plan = require('../src/maintenance').planClear(task, { fsImpl: tree, platform: 'darwin' });
+  assert.deepEqual(plan.paths, ['/Library/Caches/Keep']);
+  assert.equal(plan.refused.length, 2);
+});
 
 test('a sticky world-writable folder is trusted only for entries that root owns', () => {
   const root = { uid: 0, mode: 0o755 };

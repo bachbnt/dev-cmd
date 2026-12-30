@@ -53,9 +53,19 @@ function spawnSyncProcess(executable, args, options = {}, deps = {}) {
   return crossSpawn.sync(executable, args, prepared.options);
 }
 
+// Read command output only on success. A failed device probe can still
+// produce partial stdout that looks like a valid list.
+function readProcessOutput(executable, args, options = {}, deps = {}) {
+  const result = spawnSyncProcess(executable, args, { ...options, shell: false }, deps);
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`${executable} exited with ${result.signal || result.status}`);
+  return result.stdout;
+}
+
 module.exports = {
   CMD_SCRIPT,
   UNSAFE_CMD_ARGUMENT,
+  readProcessOutput,
   spawnProcess,
   spawnSyncProcess,
 };

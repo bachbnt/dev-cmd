@@ -38,6 +38,7 @@ function parentsAreTrusted(target, fsImpl = fs) {
     } catch {
       return { ok: false, reason: `cannot inspect ${current}` };
     }
+    if (stat.isSymbolicLink?.()) return { ok: false, reason: `${current} is a symbolic link` };
     if (stat.uid !== 0) return { ok: false, reason: `${current} is not owned by root` };
     if ((stat.mode & 0o022) !== 0) {
       const sticky = direct && (stat.mode & 0o1000) !== 0;
@@ -58,13 +59,19 @@ function parentsAreTrusted(target, fsImpl = fs) {
 }
 
 // The command that removes `target` as root, or a reason it was refused.
-function planElevatedRemoval(target, { fsImpl = fs, homeDir, platform = process.platform } = {}) {
+function planElevatedRemoval(target, { allowedRoot = path.dirname(target), fsImpl = fs, homeDir, platform = process.platform } = {}) {
   if (platform === 'win32') return { ok: false, reason: 'administrator removal is not supported on Windows' };
   let real;
   try {
+    const entry = fsImpl.lstatSync(target);
+    if (entry.isSymbolicLink?.()) return { ok: false, reason: `${target} is a symbolic link` };
+    if (entry.uid !== 0) return { ok: false, reason: `${target} is owned by someone other than root` };
     real = fsImpl.realpathSync(target);
   } catch {
     return { ok: false, reason: `${target} does not exist` };
+  }
+  if (real !== target || path.dirname(real) !== allowedRoot) {
+    return { ok: false, reason: `${target} is not a direct, unlinked child of ${allowedRoot}` };
   }
   const denied = protectedReason(real, { homeDir, platform, fsImpl });
   if (denied) return { ok: false, reason: denied };

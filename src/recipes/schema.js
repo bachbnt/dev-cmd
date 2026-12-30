@@ -79,14 +79,19 @@ function validateAction(action, index, prefix = 'actions') {
   }
 
   const allowedByType = {
-    mkdir: ['type', 'path', 'when'],
+    mkdir: ['type', 'path', 'exclusive', 'when'],
     write: ['type', 'path', 'content', 'when'],
     copy: ['type', 'source', 'destination', 'when'],
   };
   if (Object.keys(action).some((key) => !allowedByType[action.type].includes(key))) {
     throw new Error(`${label} contains unsupported ${action.type} fields.`);
   }
-  if (action.type === 'mkdir') validateValueSpec(action.path, `${label}.path`);
+  if (action.type === 'mkdir') {
+    validateValueSpec(action.path, `${label}.path`);
+    if (action.exclusive !== undefined && typeof action.exclusive !== 'boolean') {
+      throw new Error(`${label}.exclusive must be a boolean.`);
+    }
+  }
   if (action.type === 'write') {
     validateValueSpec(action.path, `${label}.path`);
     validateValueSpec(action.content, `${label}.content`);
@@ -162,7 +167,7 @@ function validateLifecycle(lifecycle, recipeName) {
 function validateRecipe(recipe) {
   assertPlainObject(recipe, 'Recipe');
   const allowed = [
-    'name', 'description', 'capabilities', 'inputs', 'requirements', 'actions', 'detect', 'lifecycle',
+    'name', 'aliases', 'description', 'capabilities', 'inputs', 'requirements', 'actions', 'detect', 'lifecycle',
   ];
   const unknown = Object.keys(recipe).filter((key) => !allowed.includes(key));
   if (unknown.length > 0) throw new Error(`Recipe contains unsupported fields: ${unknown.join(', ')}`);
@@ -171,6 +176,11 @@ function validateRecipe(recipe) {
   }
   if (RESERVED_RECIPES.has(recipe.name)) {
     throw new Error(`Recipe name is reserved by DevCmd: ${recipe.name}`);
+  }
+  if (recipe.aliases !== undefined && (!Array.isArray(recipe.aliases)
+    || recipe.aliases.some((alias) => typeof alias !== 'string' || !RECIPE_NAME.test(alias) || RESERVED_RECIPES.has(alias))
+    || new Set([recipe.name, ...recipe.aliases]).size !== recipe.aliases.length + 1)) {
+    throw new Error(`Recipe ${recipe.name} aliases must be unique, non-reserved recipe names.`);
   }
   if (typeof recipe.description !== 'string' || !recipe.description.trim()) {
     throw new Error(`Recipe ${recipe.name} requires a description.`);

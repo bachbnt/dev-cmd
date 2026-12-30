@@ -261,6 +261,7 @@
     "requirements": [
       "node",
       "npx",
+      { "value": "{packageManager}", "when": { "option": "noInstall", "equals": false } },
       { "value": "git", "when": { "option": "git", "equals": true } }
     ],
     "actions": [
@@ -268,9 +269,11 @@
         "type": "run",
         "executable": "npx",
         "args": [
+          "--yes",
           "@angular/cli@latest",
           "new",
           "{target}",
+          "--interactive=false",
           "--package-manager",
           "{packageManager}",
           { "value": "--skip-git", "when": { "option": "git", "equals": false } },
@@ -440,5 +443,78 @@
         "when": { "option": "git", "equals": true }
       }
     ]
+  },
+  {
+    "name": "go",
+    "aliases": ["golang"],
+    "description": "Go executable module (go mod init)",
+    "capabilities": { "git": true },
+    "inputs": {
+      "module": { "description": "Go module path", "default": "{target}" }
+    },
+    "detect": { "priority": 15, "rules": [{ "files": ["go.mod"] }] },
+    "requirements": [
+      "node", "go",
+      { "value": "git", "when": { "option": "git", "equals": true } }
+    ],
+    "actions": [
+      { "type": "mkdir", "path": ".", "exclusive": true },
+      { "type": "run", "executable": "go", "args": ["mod", "init", "--", "{module}"], "cwd": "{target}" },
+      {
+        "type": "write",
+        "path": "main.go",
+        "content": "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"Hello, world!\")\n}\n"
+      },
+      {
+        "type": "write",
+        "path": "main_test.go",
+        "content": "package main\n\nfunc Example() {\n\tmain()\n\t// Output: Hello, world!\n}\n"
+      },
+      { "type": "run", "executable": "git", "args": ["-C", "{target}", "init"], "when": { "option": "git", "equals": true } }
+    ],
+    "lifecycle": {
+      "install": [{ "type": "run", "executable": "go", "args": ["mod", "download"], "cwd": "{root}" }],
+      "run": [{ "type": "run", "executable": "go", "args": ["run", "."], "cwd": "{root}" }],
+      "test": [{ "type": "run", "executable": "go", "args": ["test", "./..."], "cwd": "{root}" }],
+      "build": [{ "type": "run", "executable": "go", "args": ["build", "./..."], "cwd": "{root}" }],
+      "lint": [{ "type": "run", "executable": "go", "args": ["vet", "./..."], "cwd": "{root}" }],
+      "format": [{ "type": "run", "executable": "go", "args": ["fmt", "./..."], "cwd": "{root}" }],
+      "check": [
+        { "type": "run", "executable": "go", "args": ["vet", "./..."], "cwd": "{root}" },
+        { "type": "run", "executable": "go", "args": ["test", "./..."], "cwd": "{root}" },
+        { "type": "run", "executable": "go", "args": ["build", "./..."], "cwd": "{root}" }
+      ]
+    }
+  },
+  {
+    "name": "rust",
+    "description": "Rust binary package (cargo new)",
+    "capabilities": { "git": true },
+    "inputs": {},
+    "detect": { "priority": 15, "rules": [{ "files": ["Cargo.toml"] }] },
+    "requirements": [
+      "node", "cargo",
+      { "value": "git", "when": { "option": "git", "equals": true } }
+    ],
+    "actions": [
+      {
+        "type": "run",
+        "executable": "cargo",
+        "args": ["new", "--bin", "--vcs", { "option": "git", "map": { "true": "git", "false": "none" } }, "{target}"]
+      }
+    ],
+    "lifecycle": {
+      "install": [{ "type": "run", "executable": "cargo", "args": ["fetch"], "cwd": "{root}" }],
+      "run": [{ "type": "run", "executable": "cargo", "args": ["run"], "cwd": "{root}" }],
+      "test": [{ "type": "run", "executable": "cargo", "args": ["test"], "cwd": "{root}" }],
+      "build": [{ "type": "run", "executable": "cargo", "args": ["build"], "cwd": "{root}" }],
+      "lint": [{ "type": "run", "executable": "cargo", "args": ["clippy"], "cwd": "{root}" }],
+      "format": [{ "type": "run", "executable": "cargo", "args": ["fmt"], "cwd": "{root}" }],
+      "clean": [{ "type": "run", "executable": "cargo", "args": ["clean"], "cwd": "{root}" }],
+      "check": [
+        { "type": "run", "executable": "cargo", "args": ["check"], "cwd": "{root}" },
+        { "type": "run", "executable": "cargo", "args": ["test"], "cwd": "{root}" }
+      ]
+    }
   }
 ]

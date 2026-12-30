@@ -8,7 +8,7 @@ const [action, source, value] = process.argv.slice(2);
 
 try {
   if (action === 'mkdir') {
-    fs.mkdirSync(source, { recursive: true });
+    fs.mkdirSync(source, { recursive: value !== 'exclusive' });
   } else if (action === 'write') {
     fs.mkdirSync(path.dirname(source), { recursive: true });
     fs.writeFileSync(source, Buffer.from(value || '', 'base64').toString('utf8'), { flag: 'wx' });

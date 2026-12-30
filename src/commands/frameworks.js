@@ -4,10 +4,11 @@ const {
   buildRecipeCommands,
   builtInRegistry,
   getRecipeRequirements,
+  resolveRecipe,
 } = require('../recipes');
 
 function getRecipe(command, registry = builtInRegistry) {
-  const recipe = registry.get(command);
+  const recipe = resolveRecipe(registry, command);
   if (!recipe) throw new Error(`Unsupported framework: ${command}`);
   return recipe;
 }

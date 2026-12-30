@@ -1,11 +1,11 @@
 // Copyright (c) 2026 bachbnt
 
-const childProcess = require('child_process');
+const { readProcessOutput } = require('../runner/spawn');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-function executeFile(executable, args, executeFileSync = childProcess.execFileSync) {
+function executeFile(executable, args, executeFileSync = readProcessOutput) {
   return executeFileSync(executable, args, {
     encoding: 'utf8',
     stdio: ['pipe', 'pipe', 'ignore'],
@@ -32,7 +32,7 @@ function parseAndroidRuntime(config) {
 }
 
 function getRunningAndroidDevices(options = {}) {
-  const executeFileSync = options.executeFileSync || childProcess.execFileSync;
+  const executeFileSync = options.executeFileSync || readProcessOutput;
   const running = new Map();
   try {
     const serials = parseAdbDevices(executeFile('adb', ['devices'], executeFileSync));
@@ -53,7 +53,7 @@ function getRunningAndroidDevices(options = {}) {
 }
 
 function getAndroidDevices(options = {}) {
-  const executeFileSync = options.executeFileSync || childProcess.execFileSync;
+  const executeFileSync = options.executeFileSync || readProcessOutput;
   const readFileSync = options.readFileSync || fs.readFileSync;
   const homeDirectory = options.homeDirectory || os.homedir();
 

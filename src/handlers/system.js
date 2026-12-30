@@ -22,8 +22,9 @@ function handleConfig(context) {
     return 0;
   }
   if (positionals[0] === 'set' && positionals.length === 3) {
-    printConfig(p, setConfigValue(positionals[1], positionals[2]));
-    p.outro('Configuration saved.');
+    const dryRun = context.options?.dryRun;
+    printConfig(p, setConfigValue(positionals[1], positionals[2], { dryRun }));
+    p.outro(dryRun ? 'Dry run. Configuration unchanged.' : 'Configuration saved.');
     return 0;
   }
   throw new Error('Usage: dev config [show] or dev config set <key> <value>');
@@ -87,9 +88,10 @@ function handleInfo(context) {
 function handleRecipes(context) {
   const { p, positionals, recipeRegistry } = context;
   if (positionals.length === 0 || (positionals[0] === 'list' && positionals.length === 1)) {
-    const lines = [...recipeRegistry.values()].map(
-      (recipe) => `${recipe.name.padEnd(20)} [${recipe.source}] ${recipe.description}`
-    );
+    const lines = [...recipeRegistry.values()].map((recipe) => {
+      const aliases = recipe.aliases?.length ? ` (alias: ${recipe.aliases.join(', ')})` : '';
+      return `${recipe.name.padEnd(20)} [${recipe.source}] ${recipe.description}${aliases}`;
+    });
     p.note(lines.join('\n'), 'Available recipes');
     p.outro(`User recipe directory: ${RECIPES_DIR}`);
     return 0;

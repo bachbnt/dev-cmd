@@ -1,17 +1,18 @@
 // Copyright (c) 2026 bachbnt
 
 const fs = require('fs');
+const { createHash } = require('crypto');
 const { readJson, writeJsonAtomic } = require('../store/json-store');
 
 // Incremental scan cache. Logs are append-only, so for each file we keep the requests found so
 // far, the byte position read up to, and the reader's state there (needed by Codex, whose requests
 // are differences between running totals). Next time only the new bytes are read. The cache holds
-// numbers and short names (model, project, session), never message content.
+// usage metadata and paths. Fingerprints are digests, never raw log excerpts.
 //
-// A file is trusted only if it did not shrink and its first bytes and the bytes just before the
-// saved position are unchanged; anything else is read again from the start.
+// When size or mtime changes, resume only if the file did not shrink and
+// the digests of the head and the bytes before the saved offset still match.
 
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 const HEAD_BYTES = 256;
 const CHECK_BYTES = 64;
 
@@ -21,7 +22,10 @@ function emptyCache() {
 
 function loadCache(file) {
   const cache = readJson(file, { fallback: undefined });
-  if (!cache || cache.version !== CACHE_VERSION || typeof cache.files !== 'object' || cache.files === null) return emptyCache();
+  if (!cache) return emptyCache();
+  if (cache.version !== CACHE_VERSION || typeof cache.files !== 'object' || cache.files === null) {
+    return { ...emptyCache(), needsRewrite: true };
+  }
   return cache;
 }
 
@@ -72,7 +76,7 @@ async function readRange(handle, position, length) {
   if (length <= 0) return '';
   const buffer = Buffer.alloc(length);
   const { bytesRead } = await handle.read(buffer, 0, length, position);
-  return buffer.subarray(0, bytesRead).toString('base64');
+  return createHash('sha256').update(buffer.subarray(0, bytesRead)).digest('hex');
 }
 
 // First bytes of the file and the bytes just before `offset`.
@@ -91,7 +95,8 @@ async function fingerprint(file, size, offset) {
 // Can the cached entry be extended with the bytes after `entry.offset`?
 async function canResume(file, entry, size) {
   if (size < entry.size || size < entry.offset) return false;
-  const now = await fingerprint(file, size, entry.offset);
+  // For a short file the original head ends before the appended bytes.
+  const now = await fingerprint(file, entry.size, entry.offset);
   return now.head === entry.head && now.check === entry.check;
 }
 

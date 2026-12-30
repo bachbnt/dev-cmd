@@ -5,8 +5,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { collectDisk } = require('../src/handlers/disk');
+const { collectDisk, handleDisk } = require('../src/handlers/disk');
 const { collectPrune } = require('../src/handlers/prune');
+const { selectItems } = require('../src/disk/selection');
 const { loadTrend, recordTrend, trendRows } = require('../src/disk/trend');
 const { scanToolVersions } = require('../src/disk/tools');
 const { parseArgs, validateCommandFlags } = require('../src/utils/args');
@@ -30,6 +31,44 @@ function context(command, args, home) {
     command, options, positionals, homeDir: home, now: clock.now, platform: 'darwin',
   };
 }
+
+test('disk --top --dry-run hides and refuses the Trash action', async () => {
+  const home = tempDir();
+  const file = writeFile(path.join(home, 'file'), 'keep');
+  const picks = [file, 'trash', '.quit'];
+  const p = {
+    spinner: () => ({ start() {}, stop() {} }), isCancel: () => false, outro() {},
+    select({ options }) {
+      assert.ok(!options.some(({ value }) => value === 'trash'));
+      return picks.shift();
+    },
+    confirm: () => assert.fail('no deletion prompt in a dry run'),
+  };
+  await handleDisk({ ...context('disk', ['--top', '--dry-run'], home), p, isTTY: true });
+  assert.ok(fs.existsSync(file));
+});
+
+test('selection merges equivalent ids, paths and names while preserving scan order', () => {
+  const dir = path.resolve('example');
+  const first = { name: 'Example', id: dir, path: dir };
+  const second = { id: 'other', path: null };
+  const items = [first, second];
+  assert.deepEqual(selectItems(items, { only: ['other', dir, 'Example', './example'] }), items);
+  assert.throws(() => selectItems([...items, { id: 'example' }], { only: ['example'] }), /Ambiguous/);
+  assert.throws(() => selectItems(items, { only: ['other', 'missing'] }), /Nothing matches/);
+});
+
+test('prune rejects ambiguous project names and accepts an explicit path just once', async () => {
+  const home = tempDir();
+  const projects = tempDir();
+  const first = project(path.join(projects, 'a'), 'app');
+  project(path.join(projects, 'b'), 'app');
+  const run = (...args) => collectPrune(context('prune', ['projects', '--root', projects, '--yes', '--dry-run', ...args], home));
+  await assert.rejects(run('--only', 'app/node_modules'), /ambiguous/i);
+  const full = path.join(first, 'node_modules');
+  const result = await run('--only', full, '--only', full);
+  assert.deepEqual(result.data.plan.map((item) => item.path), [full]);
+});
 
 test('dev prune lists but never removes without --yes and a selection', async () => {
   const home = tempDir();
@@ -63,6 +102,58 @@ test('dev prune --only --yes removes the chosen safe folder; --dry-run overrides
   assert.equal(fs.existsSync(path.join(dir, 'node_modules')), false);
   const log = await collectPrune(context('prune', ['--log'], home));
   assert.equal(log.data.entries.length, 1);
+});
+
+test('project-only pruning skips unrelated probes and reports only project bytes', async () => {
+  const home = tempDir();
+  const projects = tempDir();
+  writeFile(path.join(home, 'Library', 'Developer', 'Xcode', 'DerivedData', 'app'), 'unrelated cache');
+  const calls = [];
+  const result = await collectPrune({
+    ...context('prune', ['projects', '--root', projects], home),
+    spawnSync: (exe) => { calls.push(exe); return { status: 1 }; },
+  });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(result.data.totals, { bytes: 0, reclaimableBytes: 0 });
+});
+
+test('disk includes information-only folders while prune excludes them from its totals', async () => {
+  const home = tempDir();
+  const spawnSync = () => ({ status: 1 });
+  writeFile(path.join(home, '.claude', 'history.jsonl'), 'abc');
+  const disk = await collectDisk({ ...context('disk', ['--dry-run'], home), spawnSync });
+  assert.ok(disk.data.items.some((item) => item.id === 'ai-claude' && item.bytes > 0));
+  for (const args of [[], ['caches']]) {
+    const { data } = await collectPrune({ ...context('prune', args, home), spawnSync });
+    assert.ok(!data.items.some((item) => item.kind === 'info'));
+    assert.equal(data.totals.bytes, data.items.reduce((total, item) => total + item.bytes, 0));
+  }
+});
+
+test('disk and prune use the recent projects file under the selected home', async () => {
+  const home = tempDir();
+  const dir = project(tempDir(), 'recent');
+  writeFile(path.join(home, '.devcmd', 'projects.json'), JSON.stringify([{ path: dir }]));
+  for (const ctx of [context('disk', ['--dry-run'], home), context('prune', ['projects'], home)]) {
+    const run = ctx.command === 'disk' ? collectDisk : collectPrune;
+    const { data } = await run(ctx);
+    assert.deepEqual(data.items.filter((item) => item.kind === 'project-artifact').map((item) => item.projectRoot), [dir]);
+  }
+});
+
+test('maintenance validates the whole selection before starting any task', async () => {
+  const calls = [];
+  const home = tempDir();
+  const run = (...args) => collectPrune({
+    ...context('prune', ['maintenance', '--only', 'restart-dock', '--yes', ...args], home),
+    spawnSync: (exe, argv) => { calls.push([exe, ...argv]); return { status: 0 }; },
+  });
+  await assert.rejects(run('--only', 'missing'), /No maintenance task/);
+  const plan = await run('--dry-run');
+  assert.deepEqual(plan.data.tasks.map((task) => task.id), ['restart-dock']);
+  assert.deepEqual(calls, []);
+  await run('--only', 'restart-dock');
+  assert.deepEqual(calls, [['/usr/bin/killall', 'Dock']]);
 });
 
 test('prune argument rules', async () => {

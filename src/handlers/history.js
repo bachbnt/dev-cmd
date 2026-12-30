@@ -23,12 +23,17 @@ function handleHistory(context) {
   const { p, options } = context;
 
   if (options.clear) {
-    try { fs.unlinkSync(HISTORY_FILE); } catch {}
+    if (options.dryRun) {
+      p.outro(`Dry run. Would clear ${HISTORY_FILE}.`);
+      return 0;
+    }
+    fs.rmSync(HISTORY_FILE, { force: true });
     p.outro('History cleared.');
     return 0;
   }
 
-  const history = filterHistory(readHistory(), options).slice(0, 10);
+  const all = readHistory();
+  const history = filterHistory(all, options).slice(0, 10);
 
   if (history.length === 0) {
     p.outro(options.project || options.search
@@ -37,7 +42,7 @@ function handleHistory(context) {
     return 0;
   }
   p.note(
-    history.map((entry, index) => `${index + 1}. ${getHistoryDisplay(entry)}\n   ${entry.executedAt}`).join('\n'),
+    history.map((entry) => `${all.indexOf(entry) + 1}. ${getHistoryDisplay(entry)}\n   ${entry.executedAt}`).join('\n'),
     'Recent commands'
   );
   p.outro(`History file: ${HISTORY_FILE}`);

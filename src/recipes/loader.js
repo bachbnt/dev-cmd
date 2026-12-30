@@ -23,7 +23,25 @@ const { loadDirectory: loadRecipeDirectory, loadFile: loadRecipeFile } = createF
 function createRegistry(recipes) {
   const registry = new Map();
   for (const recipe of recipes) registry.set(recipe.name, recipe);
+  const claimed = new Set();
+  for (const recipe of registry.values()) {
+    if (!recipe.aliases) continue;
+    // A user may already have a recipe named after a built-in alias.
+    const aliases = recipe.aliases.filter((alias) => !registry.has(alias));
+    for (const alias of aliases) {
+      if (claimed.has(alias)) throw new Error(`Duplicate recipe alias: ${alias}`);
+      claimed.add(alias);
+    }
+    registry.set(recipe.name, { ...recipe, aliases });
+  }
   return registry;
+}
+
+function resolveRecipe(registry, name) {
+  if (registry.has(name)) return registry.get(name);
+  for (const recipe of registry.values()) {
+    if (recipe.aliases?.includes(name)) return recipe;
+  }
 }
 
 function loadRecipeRegistry(options = {}) {
@@ -40,6 +58,8 @@ function getRecipeDefinitions(registry) {
   return Object.fromEntries(
     [...registry.entries()].map(([name, recipe]) => [name, {
       description: recipe.description,
+      aliases: recipe.aliases || [],
+      inputs: recipe.inputs || {},
       capabilities: recipe.capabilities || {},
       source: recipe.source,
     }])
@@ -53,4 +73,5 @@ module.exports = {
   loadRecipeDirectory,
   loadRecipeFile,
   loadRecipeRegistry,
+  resolveRecipe,
 };

@@ -8,7 +8,7 @@ const { spawnSyncProcess } = require('../runner/spawn');
 const { logPrune } = require('./audit');
 const { ARTIFACTS } = require('./catalog');
 const { assertRemovable, protectedReason } = require('./safety');
-const { scanProjects } = require('./scan');
+const { assessArtifact, projectContext } = require('./scan');
 const { measure } = require('./size');
 const { moveToTrash } = require('./trash');
 
@@ -26,11 +26,11 @@ function outcome(item, status, details = {}) {
   };
 }
 
-async function recheckProjectItem(item, options) {
+function recheckProjectItem(item, options) {
   const artifact = ARTIFACTS.find((entry) => entry.dir === item.artifact);
   if (!artifact) return { ok: false, reason: 'unknown artifact kind' };
-  const [fresh] = (await scanProjects([item.projectRoot], options)).filter((candidate) => candidate.artifact === item.artifact);
-  if (!fresh) return { ok: false, reason: 'it no longer exists' };
+  if (path.join(item.projectRoot, artifact.dir) !== item.path) return { ok: false, reason: 'unexpected artifact path' };
+  const fresh = assessArtifact(item.projectRoot, artifact, projectContext(item.projectRoot, options));
   if (fresh.tier === 'blocked') return { ok: false, reason: fresh.reasons.join('; ') };
   if (item.tier === 'safe' && fresh.tier !== 'safe') return { ok: false, reason: `it changed since the scan: ${fresh.reasons.join('; ')}` };
   return { ok: true };
@@ -80,7 +80,7 @@ async function pruneOne(item, options) {
     }
   }
   if (item.kind === 'project-artifact') {
-    const verdict = await recheckProjectItem(item, options);
+    const verdict = recheckProjectItem(item, options);
     if (!verdict.ok) return outcome(item, 'skipped', { reason: verdict.reason });
   }
 

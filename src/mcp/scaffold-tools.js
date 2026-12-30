@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { PACKAGE_MANAGERS } = require('../config');
-const { getRecipeDefinitions, loadRecipeRegistry } = require('../recipes');
+const { getRecipeDefinitions, loadRecipeRegistry, resolveRecipe } = require('../recipes');
 const { runSequenceCaptured } = require('../runner/captured');
 const { validateProjectName } = require('../utils/args');
 const { MAX_OUTPUT_BYTES, TIMEOUT_PROPERTY, jsonResult, positiveInteger } = require('./shared');
@@ -43,9 +43,9 @@ const definitions = [
   },
 ];
 
-function scaffoldArguments(args, recipes) {
+function scaffoldArguments(args, registry) {
   const { framework, name } = args;
-  if (!recipes[framework]) {
+  if (!resolveRecipe(registry, framework)) {
     throw new Error(`Unsupported framework: ${framework}. Use list_frameworks.`);
   }
   validateProjectName(name);
@@ -76,7 +76,7 @@ function scaffoldArguments(args, recipes) {
 }
 
 async function scaffoldProject(args) {
-  const recipes = getRecipeDefinitions(loadRecipeRegistry({ includeUser: true }));
+  const recipes = loadRecipeRegistry({ includeUser: true });
   const argv = scaffoldArguments(args, recipes);
   const directory = args.directory ? path.resolve(args.directory) : process.cwd();
   if (!fs.existsSync(directory) || !fs.statSync(directory).isDirectory()) {
@@ -106,6 +106,8 @@ function describeFramework(name, definition) {
     description: definition.description,
     source: definition.source || 'built-in',
     capabilities: definition.capabilities,
+    inputs: definition.inputs,
+    aliases: definition.aliases,
   };
 }
 

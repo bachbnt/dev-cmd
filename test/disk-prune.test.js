@@ -29,6 +29,22 @@ function nodeProject(root, { ignore = ['node_modules', 'dist'], commitDate, file
   return root;
 }
 
+test('recent manifests and lockfiles override an old commit, including on the final prune check', async () => {
+  const home = tempDir();
+  for (const name of ['package.json', 'package-lock.json', 'bun.lock']) {
+    const dir = nodeProject(tempDir());
+    const [item] = await scanProjects([dir], { now: NOW });
+    assert.equal(item.tier, 'safe');
+    const file = writeFile(path.join(dir, name), '{}');
+    fs.utimesSync(file, new Date(NOW), new Date(NOW));
+    const [fresh] = await scanProjects([dir], { now: NOW });
+    assert.equal(fresh.tier, 'review');
+    assert.equal(fresh.ageDays, 0);
+    const [result] = await pruneItems([item], { homeDir: home, dryRun: true, now: NOW });
+    assert.equal(result.status, 'skipped');
+  }
+});
+
 test('the deny list protects your folders, the system, and home itself, on every platform', () => {
   const posix = { homeDir: '/Users/a', platform: 'darwin', fsImpl: noRealPath };
   for (const target of ['/Users/a', '/Users/a/Documents', '/Users/a/Documents/x/y', '/Users/a/Desktop', '/Users/a/Library/Keychains/login.keychain',
@@ -171,6 +187,43 @@ test('prune removes a safe project folder, logs it, and a dry run removes nothin
   assert.equal(entry.method, 'deleted');
   assert.equal(entry.path, path.join(root, 'node_modules'));
   assert.ok(entry.at);
+});
+
+test('prune rechecks Git and the selected artifact without measuring project files again', async () => {
+  const root = nodeProject(tempDir());
+  writeFile(path.join(root, 'dist', 'bundle.js'), 'build');
+  const items = await scanProjects([root]);
+  let reads = 0;
+  const options = {
+    homeDir: tempDir(), dryRun: true,
+    measureOptions: { fsImpl: { async lstat() { reads += 1; } } },
+  };
+  const results = await pruneItems(items, options);
+  assert.deepEqual(results.map((item) => item.status), ['would-remove', 'would-remove']);
+  assert.equal(reads, 0);
+  git(root, ['add', '-f', 'dist/bundle.js']);
+  const [blocked] = await pruneItems([items.find((item) => item.artifact === 'dist')], options);
+  assert.equal(blocked.status, 'skipped');
+  assert.match(blocked.reason, /tracked by Git/);
+});
+
+test('a failed Git index read prevents automatic removal even for an ignored folder', async () => {
+  const root = nodeProject(tempDir());
+  const [safe] = await scanProjects([root], { now: NOW });
+  assert.equal(safe.tier, 'safe');
+  const options = {
+    now: NOW, homeDir: tempDir(), dryRun: true,
+    spawnSync(executable, args) {
+      if (args.includes('ls-files')) return { status: 1 };
+      return { status: 0, stdout: '1577836800' };
+    },
+  };
+  const [blocked] = await scanProjects([root], options);
+  assert.equal(blocked.tier, 'blocked');
+  assert.match(blocked.reasons.join(), /tracked files/);
+  const [rechecked] = await pruneItems([safe], options);
+  assert.equal(rechecked.status, 'skipped');
+  assert.match(rechecked.reason, /tracked files/);
 });
 
 test('prune checks again just before removing: a folder that stopped being safe is skipped', async () => {

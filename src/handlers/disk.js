@@ -1,10 +1,8 @@
 // Copyright (c) 2026 bachbnt
 
-const os = require('os');
-const path = require('path');
 const { dayOfInstant, currentOffsetMinutes } = require('../ai/query');
 const { itemTable, sizeText } = require('../disk/render');
-const { scanAll } = require('../disk/scan');
+const { scanAll, scanOptions } = require('../disk/scan');
 const {
   findLargeFiles, formatBytes, measureChildren, parseSize,
 } = require('../disk/size');
@@ -12,33 +10,20 @@ const { scanToolVersions } = require('../disk/tools');
 const { loadTrend, recordTrend, trendRows } = require('../disk/trend');
 const { protectedReason } = require('../disk/safety');
 
-// `dev disk`: read-only. It measures and reports; it never deletes (that is `dev prune`).
+// Disk reports only measure. The interactive browser also offers a confirmed Trash action.
 // `collectDisk` gathers data for every mode so `--json` and the text view share one path.
 
 const STALE_DAYS = 90;
-const DAY_MS = 86_400_000;
+const CACHE_KINDS = new Set(['global-cache', 'simulator-runtime', 'browser-cache']);
 
-function settings(context) {
-  const { options } = context;
-  const homeDir = context.homeDir || os.homedir();
-  const now = context.now ? context.now() : new Date();
-  return {
-    homeDir,
-    now,
-    today: dayOfInstant(now.getTime(), currentOffsetMinutes(now)),
-    roots: (options.roots || []).map((root) => path.resolve(root)),
-    olderThanDays: options.olderThan ? Number(options.olderThan) : 30,
-  };
-}
-
-function totalsByGroup(items) {
-  const sum = (predicate) => items.filter(predicate).reduce((total, item) => total + item.bytes, 0);
-  const project = sum((item) => item.kind === 'project-artifact');
-  const cache = sum((item) => ['global-cache', 'simulator-runtime', 'browser-cache'].includes(item.kind));
-  const info = sum((item) => item.kind === 'info');
-  return {
-    project, cache, info, total: project + cache + info, reclaimable: sum((item) => item.tier === 'safe'),
-  };
+function totalsByGroup({ items, totals }) {
+  const groups = { project: 0, cache: 0, info: 0, total: totals.bytes, reclaimable: totals.reclaimableBytes };
+  for (const item of items) {
+    if (item.kind === 'project-artifact') groups.project += item.bytes;
+    else if (CACHE_KINDS.has(item.kind)) groups.cache += item.bytes;
+    else if (item.kind === 'info') groups.info += item.bytes;
+  }
+  return groups;
 }
 
 function staleProjects(items, olderThanDays) {
@@ -54,7 +39,7 @@ function staleProjects(items, olderThanDays) {
 
 async function collectDisk(context) {
   const { options } = context;
-  const config = settings(context);
+  const config = scanOptions(context);
 
   if (options.large) {
     const minBytes = parseSize(options.minSize || '500MB');
@@ -72,19 +57,17 @@ async function collectDisk(context) {
     return { mode: 'top', data: undefined, exitCode: 0 };
   }
 
-  const result = await scanAll({
-    homeDir: config.homeDir, roots: config.roots, olderThanDays: config.olderThanDays, now: config.now.getTime(),
-  });
+  const result = await scanAll(config);
   const projectRoots = [...new Set(result.items.filter((item) => item.kind === 'project-artifact').map((item) => item.projectRoot))];
   const data = {
     ...result,
     stale: staleProjects(result.items, config.olderThanDays),
-    toolVersions: await scanToolVersions({ homeDir: config.homeDir, projectRoots }),
+    toolVersions: await scanToolVersions({ homeDir: config.homeDir, platform: config.platform, projectRoots }),
   };
-  const totals = totalsByGroup(result.items);
   if (!options.dryRun && !options.json) {
     try {
-      recordTrend(config.homeDir, config.today, totals);
+      const today = dayOfInstant(config.now, currentOffsetMinutes(new Date(config.now)));
+      recordTrend(config.homeDir, today, totalsByGroup(result));
     } catch {}
   }
   let exitCode = 0;
@@ -100,7 +83,7 @@ async function collectDisk(context) {
 function showReport(p, data) {
   const groups = [
     ['Project folders', data.items.filter((item) => item.kind === 'project-artifact')],
-    ['Tool caches and browsers', data.items.filter((item) => ['global-cache', 'simulator-runtime', 'browser-cache'].includes(item.kind) && item.bytes > 0)],
+    ['Tool caches and browsers', data.items.filter((item) => CACHE_KINDS.has(item.kind) && item.bytes > 0)],
     ['Other (shown only)', data.items.filter((item) => item.kind === 'info' && item.bytes > 0)],
   ];
   for (const [title, items] of groups) {
@@ -119,7 +102,7 @@ function showReport(p, data) {
 
 async function browse(context) {
   const { p } = context;
-  const config = settings(context);
+  const config = scanOptions(context);
   let current = config.roots[0] || config.homeDir;
   const visited = [];
   for (;;) {
@@ -135,7 +118,7 @@ async function browse(context) {
       })),
       { value: '.quit', label: 'Quit' },
     ];
-    const choice = await p.select({ message: 'Open a folder (read only)', options: choices });
+    const choice = await p.select({ message: 'Open a folder or select a file', options: choices });
     if (p.isCancel(choice) || choice === '.quit') return;
     if (choice === '..') {
       current = visited.pop();
@@ -150,19 +133,20 @@ async function browse(context) {
         message: entry.path,
         options: [
           { value: 'path', label: 'Show the full path' },
-          { value: 'trash', label: 'Move to the Trash (asks again)' },
+          ...(context.options.dryRun ? [] : [{ value: 'trash', label: 'Move to the Trash (asks again)' }]),
           { value: 'back', label: 'Back' },
         ],
       });
       if (action === 'path') p.log.info(entry.path);
-      if (action === 'trash') await trashEntry(context, entry);
+      if (action === 'trash') await trashEntry(context, entry, config.homeDir);
     }
   }
 }
 
-async function trashEntry(context, entry) {
+async function trashEntry(context, entry, homeDir) {
+  if (context.options.dryRun) return;
   const { p } = context;
-  const denied = protectedReason(entry.path, { homeDir: context.homeDir || os.homedir() });
+  const denied = protectedReason(entry.path, { homeDir });
   if (denied) {
     p.log.error(`Refused: ${denied}.`);
     return;
@@ -173,7 +157,7 @@ async function trashEntry(context, entry) {
   const [result] = await pruneItems([{
     id: entry.path, kind: 'app-cache', path: entry.path, bytes: entry.bytes, tier: 'review', reasons: [],
   }], {
-    homeDir: context.homeDir || os.homedir(), allowReview: true,
+    homeDir, allowReview: true,
   });
   if (result.status === 'removed') p.log.success(`Moved to the Trash: ${entry.path}`);
   else p.log.error(`Not removed: ${result.reason}`);
@@ -201,7 +185,7 @@ function showTrend(p, data) {
 async function handleDisk(context) {
   const { p, options } = context;
   if (options.top) {
-    if (!process.stdout.isTTY) throw new Error('--top needs an interactive terminal.');
+    if (!(context.isTTY ?? process.stdout.isTTY)) throw new Error('--top needs an interactive terminal.');
     await browse(context);
     p.outro('Done.');
     return 0;

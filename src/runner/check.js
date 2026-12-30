@@ -108,6 +108,8 @@ function toolDefinitions(config, platform) {
         default: 'Install Docker Desktop from https://docs.docker.com/get-docker/',
       },
     },
+    { name: 'Go', executable: 'go', args: ['version'], hint: 'See https://go.dev/doc/install' },
+    { name: 'Cargo', executable: 'cargo', args: ['--version'], hint: 'Install Rust and Cargo from https://rustup.rs/' },
     { name: 'Flutter', executable: 'flutter', args: ['--version', '--machine'], hint: 'See https://docs.flutter.dev/get-started/install' },
     { name: 'Android adb', executable: 'adb', args: ['version'], hint: ANDROID_HINT },
     { name: 'Android emulator', executable: 'emulator', args: ['-version'], hint: ANDROID_HINT },

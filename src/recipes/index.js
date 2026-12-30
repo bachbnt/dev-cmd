@@ -13,6 +13,7 @@ const {
   loadRecipeDirectory,
   loadRecipeFile,
   loadRecipeRegistry,
+  resolveRecipe,
 } = require('./loader');
 const { validateRecipe } = require('./schema');
 
@@ -29,6 +30,7 @@ module.exports = {
   loadRecipeDirectory,
   loadRecipeFile,
   loadRecipeRegistry,
+  resolveRecipe,
   resolveInputs,
   validateRecipe,
 };

@@ -4,6 +4,39 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { buildLifecycleCommands, buildOpenCommands } = require('../src/commands/lifecycle');
+const { inspectProject } = require('../src/commands/inspect');
+const { detectProject } = require('../src/projects/detect');
+const { tempDir, writeFile } = require('./helpers');
+
+for (const [type, file, executable, actions] of [
+  ['go', 'go.mod', 'go', {
+    install: [['mod', 'download']], run: [['run', '.']], test: [['test', './...']], build: [['build', './...']],
+    lint: [['vet', './...']], format: [['fmt', './...']], check: [['vet', './...'], ['test', './...'], ['build', './...']],
+  }],
+  ['rust', 'Cargo.toml', 'cargo', {
+    install: [['fetch']], run: [['run']], test: [['test']], build: [['build']], lint: [['clippy']],
+    format: [['fmt']], clean: [['clean']], check: [['check'], ['test']],
+  }],
+]) {
+  test(`${type} recipe detection, inspection and lifecycle use the module root`, () => {
+    const root = tempDir();
+    writeFile(path.join(root, file), type === 'go' ? 'module example.com/demo' : '[package]\nname = "demo"');
+    writeFile(path.join(root, 'src', 'nested', 'file'), '');
+    assert.equal(detectProject(root).type, type);
+    const project = detectProject(path.join(root, 'src', 'nested'));
+    assert.equal(project.type, type);
+    const inspection = inspectProject(project, {});
+    for (const [action, commands] of Object.entries(actions)) {
+      const expected = commands.map((args) => ({ executable, args, cwd: root }));
+      assert.deepEqual(buildLifecycleCommands(action, project), expected);
+      assert.deepEqual(inspection.actions.find((row) => row.action === action).commands, expected);
+    }
+    assert.equal(inspection.actions.find((row) => row.action === 'open').available, true);
+    assert.throws(() => buildLifecycleCommands('reset', project), /not supported/);
+    assert.throws(() => buildLifecycleCommands('test', project, { filter: 'web' }), /workspace/);
+    assert.throws(() => buildLifecycleCommands('lint', project, { fix: true }), /--fix/);
+  });
+}
 
 const nodeProject = {
   type: 'next',

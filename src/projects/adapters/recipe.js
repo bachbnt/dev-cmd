@@ -3,6 +3,7 @@
 const { buildRecipeLifecycleCommands } = require('../../recipes');
 
 function build(action, project, context) {
+  if (context.fix) throw new Error(`--fix is not supported for detected project type: ${project.type}.`);
   return buildRecipeLifecycleCommands(project.recipe, action, project, context);
 }
 

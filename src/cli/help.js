@@ -36,7 +36,8 @@ function printHelp(pc, definitions = frameworkDefinitions, openerRegistry) {
     console.log(`  ${pc.green(command.name.padEnd(20))} ${pc.dim(command.description)}`);
   }
   for (const [name, definition] of Object.entries(definitions)) {
-    console.log(`  ${pc.green(name.padEnd(20))} ${pc.dim(definition.description)}`);
+    const aliases = definition.aliases?.length ? ` (alias: ${definition.aliases.join(', ')})` : '';
+    console.log(`  ${pc.green(name.padEnd(20))} ${pc.dim(definition.description + aliases)}`);
   }
 
   for (const section of SECTIONS) {

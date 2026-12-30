@@ -15,6 +15,45 @@ const {
 } = require('../src/commands/history');
 const { rebuildHistoryCommands } = require('../src/cli');
 const { buildNotificationCommand } = require('../src/runtime/execute');
+const { spawnSyncProcess } = require('../src/runner/spawn');
+const { getPaths } = require('../src/config/paths');
+const { tempHome, writeFile } = require('./helpers');
+
+function cliFixture() {
+  const { home, env } = tempHome();
+  const paths = getPaths(home);
+  const cli = (...args) => {
+    const result = spawnSyncProcess(process.execPath, [path.join(__dirname, '..', 'dev'), ...args], {
+      cwd: home, env, encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    return result.stdout;
+  };
+  return { paths, cli };
+}
+
+test('dry runs preview trust, config and history without changing user files', () => {
+  const { paths, cli } = cliFixture();
+  writeFile(path.join(paths.homeDir, '.devcmd.json'), { lifecycle: { run: [{ type: 'run', executable: 'node', args: ['app.js'] }] } });
+  writeFile(paths.historyFile, [{ command: 'test' }]);
+  writeFile(paths.configFile, { packageManager: 'npm' });
+  assert.match(cli('trust', '--yes', '--dry-run'), /app\.js/);
+  assert.equal(fs.existsSync(paths.trustFile), false);
+  assert.match(cli('config', 'set', 'packageManager', 'pnpm', '--dry-run'), /pnpm/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(paths.configFile, 'utf8')), { packageManager: 'npm' });
+  cli('history', '--clear', '--dry-run');
+  assert.deepEqual(readHistory({ file: paths.historyFile }), [{ command: 'test' }]);
+});
+
+test('filtered history displays the position used by dev again', () => {
+  const { paths, cli } = cliFixture();
+  writeFile(paths.historyFile, ['first', 'second'].map((name) =>
+    createHistoryEntry({ command: name }, [{ executable: 'node', args: [name + '.js'] }])));
+  const output = cli('history', '--search', 'second');
+  assert.match(output, /2\. node second\.js/);
+  assert.doesNotMatch(output, /first\.js/);
+  assert.match(cli('again', '2', '--dry-run'), /second\.js/);
+});
 
 test('version is sourced from package.json', () => {
   assert.equal(VERSION, version);

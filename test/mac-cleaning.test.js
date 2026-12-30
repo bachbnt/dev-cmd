@@ -170,6 +170,11 @@ test('dev prune trash lists first, empties only with --yes, and never under --dr
   assert.equal(listed.data.dryRun, true);
   assert.equal(calls.length, 0);
   assert.equal((await run(['trash', '--yes', '--dry-run'])).data.dryRun, true);
+  for (const args of [
+    ['trash', '--only', 'missing'], ['trash', '--all-safe'], ['trash', 'extra'],
+    ['apps', 'Fake', '--only', 'other'], ['apps', 'Fake', '--all-safe'],
+    ['maintenance', '--all-safe'], ['projects', '--only', 'app', '--all-safe'],
+  ]) await assert.rejects(run([...args, '--yes']), /--only|--all-safe|Unexpected/);
   assert.equal(calls.length, 0);
   const done = await run(['trash', '--yes']);
   assert.equal(done.data.emptied, true);

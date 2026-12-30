@@ -91,7 +91,7 @@ function buildFileAction(action, recipe, context) {
   const targetRoot = path.resolve(context.target);
   if (action.type === 'mkdir') {
     const destination = ensureInside(targetRoot, scalarValue(action.path, context, 'mkdir path'), 'mkdir path');
-    return createCommand(process.execPath, [ACTION_RUNNER, 'mkdir', destination]);
+    return createCommand(process.execPath, [ACTION_RUNNER, 'mkdir', destination, ...(action.exclusive ? ['exclusive'] : [])]);
   }
   if (action.type === 'write') {
     const destination = ensureInside(targetRoot, scalarValue(action.path, context, 'write path'), 'write path');

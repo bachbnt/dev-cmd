@@ -64,11 +64,12 @@ function needsParse(chunk, needles) {
 // Reads one file, resuming from `cached` when that is safe. Returns the requests found, the number
 // of damaged lines, and the entry to store. The unterminated last line (which may still be growing)
 // counts for this run only: it is parsed on a copy of the state and never cached.
-async function readLog(source, file, stat, cached) {
-  const size = stat.size;
-  const mtimeMs = Math.trunc(stat.mtimeMs);
+async function readLog(source, file, { size, mtimeMs }, cached, writeCache) {
   const reusable = Boolean(cached) && cached.v === source.version;
   const unchanged = reusable && cached.size === size && cached.mtimeMs === mtimeMs;
+  if (unchanged && cached.offset === size) {
+    return { entry: cached, records: decodeRecords(source.tool, cached.data), skipped: cached.skipped, changed: false };
+  }
   const resume = unchanged || (reusable && await canResume(file, cached, size));
 
   const out = { records: resume ? decodeRecords(source.tool, cached.data) : [], skipped: resume ? cached.skipped : 0 };
@@ -81,16 +82,17 @@ async function readLog(source, file, stat, cached) {
   });
 
   let entry = cached;
-  if (!unchanged) {
+  if (writeCache && !unchanged) {
     const { head, check } = await fingerprint(file, size, offset);
     entry = {
       v: source.version, size, mtimeMs, offset, head, check, state, skipped: out.skipped, data: encodeRecords(out.records),
     };
   }
 
-  const live = { records: [...out.records], skipped: out.skipped };
-  if (tail && needsParse(tail, source.needles)) source.onLine(tail, structuredClone(state), live);
-  return { entry, records: live.records, skipped: live.skipped, changed: !unchanged };
+  // encodeRecords has already snapshotted complete lines. Only the reader
+  // state must be copied before parsing an incomplete final line.
+  if (tail && needsParse(tail, source.needles)) source.onLine(tail, structuredClone(state), out);
+  return { entry, records: out.records, skipped: out.skipped, changed: !unchanged };
 }
 
 // SQLite sources have no byte stream to resume, so they are read whole each run (they are small).
@@ -114,8 +116,9 @@ function databaseMtime(file) {
 async function scan(config) {
   const stats = emptyScan();
   const cache = config.cacheFile ? loadCache(config.cacheFile) : emptyCache();
+  const writeCache = Boolean(config.cacheFile && !config.readOnlyCache);
   const nextFiles = {};
-  let dirty = false;
+  let dirty = Boolean(cache.needsRewrite);
   const jobs = [];
   const scannedRoots = [];
 
@@ -157,7 +160,7 @@ async function scan(config) {
   const results = await mapLimit(wanted, CONCURRENCY, async ({ source, file, stat, database }) => {
     try {
       if (database) return { file, ...await readDatabase(source, file, config.sqlite) };
-      return { file, ...await readLog(source, file, stat, cache.files[file]) };
+      return { file, ...await readLog(source, file, stat, cache.files[file], writeCache) };
     } catch (error) {
       return { file, error };
     }
@@ -185,7 +188,7 @@ async function scan(config) {
   }
   stats.requests = usages.length;
 
-  if (config.cacheFile) {
+  if (writeCache) {
     // Keep entries of files that were skipped by the date filter or are still there; drop the
     // ones whose log no longer exists under a root we just walked.
     for (const [file, entry] of Object.entries(cache.files)) {
@@ -194,9 +197,9 @@ async function scan(config) {
       if (known.has(file) || !underRoot) nextFiles[file] = entry;
       else dirty = true;
     }
-    if (dirty && !config.readOnlyCache) {
+    if (dirty) {
       try {
-        saveCache(config.cacheFile, { ...cache, files: nextFiles });
+        saveCache(config.cacheFile, { version: cache.version, files: nextFiles });
       } catch {}
     }
   }

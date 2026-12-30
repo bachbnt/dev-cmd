@@ -9,6 +9,18 @@ const {
   parseAvdNames,
 } = require('../src/devices/android');
 const { getIOSDevices, parseIOSDevices, parseRuntime } = require('../src/devices/ios');
+const { readProcessOutput } = require('../src/runner/spawn');
+
+test('device discovery ignores missing executables and partial output on nonzero exit', () => {
+  for (const result of [{ error: new Error('missing') }, { status: 1, stdout: 'Fake_AVD\n' }]) {
+    const executeFileSync = (exe, args, options) => readProcessOutput(exe, args, options, {
+      platform: 'linux', spawnSync: () => result,
+    });
+    assert.throws(() => executeFileSync('adb', ['devices']), /missing|exited/);
+    assert.deepEqual(getAndroidDevices({ executeFileSync }), []);
+    assert.deepEqual(getIOSDevices({ executeFileSync }), []);
+  }
+});
 
 test('Android parsers read adb, AVD names, and runtime config', () => {
   assert.deepEqual(

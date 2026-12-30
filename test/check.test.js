@@ -5,7 +5,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { assertExecutables, findExecutable } = require('../src/runner/check');
+const { assertExecutables, checkTools, findExecutable } = require('../src/runner/check');
+
+test('doctor checks Go and Cargo only as optional tools', () => {
+  const checks = checkTools({ python: 'python3' }, { env: { PATH: '' } });
+  for (const [exe, flag] of [['go', 'version'], ['cargo', '--version']]) {
+    const tool = checks.find((item) => item.executable === exe);
+    assert.deepEqual(tool.args, [flag]);
+    assert.ok(!tool.required && !tool.found && tool.hint);
+  }
+});
 
 test('findExecutable searches PATH without a shell', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'devcmd-path-'));

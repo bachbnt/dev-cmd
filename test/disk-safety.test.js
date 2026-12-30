@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawnSyncProcess: spawnSync } = require('../src/runner/spawn');
 const { isInside, isTracked, listTrackedFiles } = require('../src/disk/safety');
 const { tempDir, writeFile } = require('./helpers');
 
@@ -69,6 +69,32 @@ test('dev clean keeps directories that contain files Git tracks and removes the 
   assert.equal(fs.existsSync(path.join(root, 'dist', 'generated.js')), true);
   assert.equal(fs.existsSync(path.join(root, 'coverage')), false);
   assert.equal(fs.existsSync(path.join(root, 'build')), false);
+});
+
+test('dev clean never follows linked parents or removes linked build targets', () => {
+  const root = tempDir();
+  const other = tempDir();
+  const link = process.platform === 'win32' ? 'junction' : 'dir';
+  writeFile(path.join(other, 'app', 'build', 'keep'), 'x');
+  fs.symlinkSync(other, path.join(root, 'android'), link);
+  fs.mkdirSync(path.join(root, 'ios'));
+  fs.symlinkSync(other, path.join(root, 'ios', 'build'), link);
+  runClean(root, 'react_native_cli');
+  assert.ok(fs.existsSync(path.join(other, 'app', 'build', 'keep')));
+  assert.ok(fs.lstatSync(path.join(root, 'ios', 'build')).isSymbolicLink());
+});
+
+test('dev clean stops before deleting anything when the parent repository index is unreadable', () => {
+  const repo = tempDir();
+  git(repo, 'init', '-q');
+  const root = path.join(repo, 'packages', 'app');
+  const file = writeFile(path.join(root, 'dist', 'committed.js'), 'keep');
+  git(repo, 'add', 'packages/app/dist/committed.js');
+  writeFile(path.join(repo, '.git', 'index'), 'invalid fixture index');
+  const result = spawnSync(process.execPath, [cleaner, root, 'node'], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /tracked files/);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'keep');
 });
 
 test('dev clean works as before outside a Git repository', () => {

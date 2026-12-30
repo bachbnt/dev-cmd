@@ -43,7 +43,7 @@ async function scanFile(file, {
   const handle = await fs.promises.open(file, 'r');
   try {
     const wanted = needles.map((needle) => Buffer.from(needle));
-    const chunk = Buffer.allocUnsafe(chunkBytes);
+    const chunk = Buffer.allocUnsafe(Math.min(chunkBytes, Math.max(0, size - start)));
     let position = start;
     let carry = Buffer.alloc(0);
     let carryStart = start;
@@ -53,7 +53,8 @@ async function scanFile(file, {
       const { bytesRead } = await handle.read(chunk, 0, Math.min(chunkBytes, size - position), position);
       if (bytesRead === 0) break;
       position += bytesRead;
-      let data = carry.length > 0 ? Buffer.concat([carry, chunk.subarray(0, bytesRead)]) : Buffer.from(chunk.subarray(0, bytesRead));
+      const block = chunk.subarray(0, bytesRead);
+      let data = carry.length > 0 ? Buffer.concat([carry, block]) : block;
       let dataStart = carryStart;
 
       if (skipping) {
@@ -76,7 +77,8 @@ async function scanFile(file, {
           carry = Buffer.alloc(0);
           carryStart = position;
         } else {
-          carry = data;
+          // Only the reusable read buffer can be overwritten on the next iteration.
+          carry = carry.length > 0 ? data : Buffer.from(data);
           carryStart = dataStart;
         }
         continue;

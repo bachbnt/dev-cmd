@@ -138,7 +138,7 @@ function saveConfig(config, options = {}) {
   const file = options.file || CONFIG_FILE;
   const fsImpl = options.fsImpl || fs;
   const validated = validateConfig({ ...config });
-  writeJsonAtomic(file, validated, { fsImpl });
+  if (!options.dryRun) writeJsonAtomic(file, validated, { fsImpl });
   return validated;
 }
 

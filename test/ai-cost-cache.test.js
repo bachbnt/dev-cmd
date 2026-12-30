@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { scan } = require('../src/ai/scan');
+const { canResume, fingerprint } = require('../src/ai/cache');
 const { tempDir, writeFile } = require('./helpers');
 
 function claudeLine(id, tokens, time = '2026-11-02T10:00:00Z') {
@@ -37,6 +38,27 @@ test('a second scan reads from the cache and gives the same result', async () =>
   assert.deepEqual(cached.usages, first.usages);
   assert.deepEqual(cached.stats, first.stats);
   assert.equal(inputTotal(cached), 300);
+});
+
+test('a complete cache hit avoids reopening the log and no-cache skips the fingerprint read', async (t) => {
+  const env = setup();
+  writeFile(env.log, `${claudeLine(1, 100)}\n`);
+  await run(env);
+  const open = t.mock.method(fs.promises, 'open');
+  const logOpens = () => open.mock.calls.filter((call) => call.arguments[0] === env.log).length;
+  assert.equal(inputTotal(await run(env)), 100);
+  assert.equal(logOpens(), 0);
+  assert.equal(inputTotal(await run(env, { cacheFile: undefined })), 100);
+  assert.equal(logOpens(), 1);
+});
+
+test('a short log can be resumed after an append crosses the fingerprint window', async () => {
+  const { log } = setup();
+  writeFile(log, 'first\n');
+  const size = fs.statSync(log).size;
+  const entry = { size, offset: size, ...await fingerprint(log, size, size) };
+  fs.appendFileSync(log, 'more\n'.repeat(100));
+  assert.equal(await canResume(log, entry, fs.statSync(log).size), true);
 });
 
 test('lines appended later are read without reading the file again, and are not counted twice', async () => {
@@ -141,5 +163,19 @@ test('the cache holds numbers and short names, never message content', async () 
     timestamp: '2026-11-02T10:00:00Z', cwd: '/w/app', sessionId: 's', requestId: 'r', message: { id: 'm', model: 'claude-sonnet-5-5', content: 'SECRET PROMPT TEXT', usage: { input_tokens: 5 } },
   })}\n`);
   await run(env);
-  assert.doesNotMatch(fs.readFileSync(env.cacheFile, 'utf8'), /SECRET PROMPT TEXT/);
+  const contents = fs.readFileSync(env.cacheFile, 'utf8');
+  assert.doesNotMatch(contents, /SECRET PROMPT TEXT/);
+  const entry = JSON.parse(contents).files[env.log];
+  assert.match(entry.head, /^[0-9a-f]{64}$/);
+  assert.match(entry.check, /^[0-9a-f]{64}$/);
+});
+
+test('old fingerprints are discarded on the next writable scan even with no logs', async () => {
+  const env = setup();
+  const old = { version: 1, files: { old: { head: 'old-data' } } };
+  writeFile(env.cacheFile, old);
+  await run(env, { readOnlyCache: true });
+  assert.deepEqual(JSON.parse(fs.readFileSync(env.cacheFile, 'utf8')), old);
+  await run(env);
+  assert.deepEqual(JSON.parse(fs.readFileSync(env.cacheFile, 'utf8')), { version: 2, files: {} });
 });

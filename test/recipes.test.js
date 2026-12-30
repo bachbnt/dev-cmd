@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawnSyncProcess: spawnSync } = require('../src/runner/spawn');
 const { buildLifecycleCommands } = require('../src/commands/lifecycle');
 const { detectProject } = require('../src/projects/detect');
 const {
@@ -14,6 +14,7 @@ const {
   getRecipeRequirements,
   loadBuiltInRecipes,
   loadRecipeRegistry,
+  resolveRecipe,
   validateRecipe,
 } = require('../src/recipes');
 
@@ -30,6 +31,8 @@ const builtInNames = [
   'django',
   'fastapi',
   'flask',
+  'go',
+  'rust',
 ];
 
 function customRecipe(overrides = {}) {
@@ -55,6 +58,36 @@ test('built-in frameworks are loaded from validated recipes', () => {
   assert.deepEqual(recipes.map((recipe) => recipe.name), builtInNames);
   assert.ok(recipes.every((recipe) => recipe.source === 'built-in'));
   assert.deepEqual(Object.keys(getRecipeDefinitions(new Map(recipes.map((item) => [item.name, item])))), builtInNames);
+});
+
+test('aliases resolve to one recipe and an explicit user recipe wins over an alias', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'devcmd-aliases-'));
+  const registry = loadRecipeRegistry({ home });
+  assert.equal(resolveRecipe(registry, 'golang'), registry.get('go'));
+  for (const aliases of [['build'], ['x', 'x'], ['custom_api'], ['a-b'], 'x']) {
+    assert.throws(() => validateRecipe(customRecipe({ aliases })), /aliases/);
+  }
+  const directory = path.join(home, '.devcmd', 'recipes');
+  fs.mkdirSync(directory, { recursive: true });
+  const file = path.join(directory, 'named.json');
+  fs.writeFileSync(file, JSON.stringify(customRecipe({ aliases: ['golang'] })));
+  assert.throws(() => loadRecipeRegistry({ home }), /Duplicate recipe alias/);
+  fs.writeFileSync(file, JSON.stringify(customRecipe({ name: 'golang' })));
+  const custom = loadRecipeRegistry({ home });
+  assert.equal(resolveRecipe(custom, 'golang').source, 'user');
+  assert.deepEqual(getRecipeDefinitions(custom).go.aliases, []);
+});
+
+test('exclusive mkdir refuses an existing target without touching its contents', () => {
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'devcmd-existing-'));
+  const sentinel = path.join(target, 'main.go');
+  fs.writeFileSync(sentinel, 'keep');
+  const [mkdir] = buildRecipeCommands(loadRecipeRegistry({ includeUser: false }).get('go'), target);
+  const result = spawnSync(mkdir.executable, mkdir.args, { encoding: 'utf8' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /EEXIST/);
+  assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep');
+  assert.throws(() => validateRecipe(customRecipe({ actions: [{ type: 'mkdir', path: '.', exclusive: 'yes' }] })), /exclusive/);
 });
 
 test('user recipes override built-ins without adding built-in frameworks', () => {

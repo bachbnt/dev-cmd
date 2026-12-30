@@ -58,8 +58,6 @@ test('Windows refuses arguments that cmd.exe would expand or split for .cmd and 
 test('only the spawn wrapper starts child processes', () => {
   const allowed = new Set([
     path.join('src', 'runner', 'spawn.js'),
-    path.join('src', 'devices', 'android.js'),
-    path.join('src', 'devices', 'ios.js'),
   ]);
   const root = path.join(__dirname, '..');
   const offenders = [];

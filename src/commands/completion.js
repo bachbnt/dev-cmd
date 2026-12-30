@@ -6,11 +6,12 @@ const { completionOptions } = require('../cli/options');
 
 // Every registered command plus `help`, generated from the command registry.
 const SYSTEM_COMMANDS = [...REGISTRY.map((command) => command.name), 'help'];
-const COMMANDS = [...Object.keys(frameworkDefinitions), ...SYSTEM_COMMANDS];
+const COMMANDS = commandNames();
 const OPTIONS = completionOptions();
 
 function commandNames(definitions = frameworkDefinitions) {
-  return [...Object.keys(definitions), ...SYSTEM_COMMANDS];
+  const frameworks = Object.entries(definitions).flatMap(([name, entry]) => [name, ...(entry.aliases || [])]);
+  return [...frameworks, ...SYSTEM_COMMANDS];
 }
 
 function openerNames(registry) {

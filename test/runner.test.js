@@ -122,10 +122,59 @@ test('captured runner truncates output across a sequence', async () => {
   assert.equal(result.outputTruncated, true);
 });
 
+test('a sequence shares its byte limit across multi-byte output', async () => {
+  const commands = ['đ', 'abc'].map((executable) => ({ executable, args: [] }));
+  const result = await runSequenceCaptured(commands, {
+    maxOutputBytes: 3,
+    spawnImpl(executable) {
+      const child = createChild();
+      child.stdout = new EventEmitter();
+      process.nextTick(() => {
+        child.stdout.emit('data', Buffer.from(executable));
+        child.emit('close', 0, null);
+      });
+      return child;
+    },
+  });
+  assert.equal(result.output, 'đa');
+  assert.equal(result.outputTruncated, true);
+});
+
+test('captured UTF-8 survives split chunks and truncates before a partial character', async () => {
+  const spawnImpl = () => {
+    const child = createChild();
+    child.stdout = new EventEmitter();
+    process.nextTick(() => {
+      const bytes = Buffer.from('đá');
+      child.stdout.emit('data', bytes.subarray(0, 1));
+      child.stdout.emit('data', bytes.subarray(1));
+      child.emit('close', 0, null);
+    });
+    return child;
+  };
+  const command = { executable: 'fixture', args: [] };
+  assert.equal((await runProcessCaptured(command, { spawnImpl })).stdout, 'đá');
+  assert.equal((await runProcessCaptured(command, { spawnImpl, maxOutputBytes: 3 })).stdout, 'đ');
+});
+
+test('the sequence stops even if the timed out command handles TERM and exits successfully', async () => {
+  const child = createChild();
+  child.kill = () => child.emit('close', 0, null);
+  const commands = ['first', 'second'].map((executable) => ({ executable, args: [] }));
+  const result = await runSequenceCaptured(commands, { timeoutMs: 1, spawnImpl: () => child });
+  assert.equal(result.failedIndex, 0);
+  assert.equal(result.exitCode, 143);
+  assert.equal(result.timedOut, true);
+});
+
 test('captured runner terminates timed out processes', async () => {
   const child = createChild();
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
+  child.once('exit', () => setImmediate(() => {
+    child.stderr.emit('data', 'stopping');
+    child.emit('close', null, 'SIGTERM');
+  }));
   const result = await runProcessCaptured(
     { executable: 'long-task', args: [] },
     {
@@ -137,4 +186,24 @@ test('captured runner terminates timed out processes', async () => {
   assert.equal(result.ok, false);
   assert.equal(result.timedOut, true);
   assert.equal(result.exitCode, 143);
+  assert.equal(result.stderr, 'stopping');
+});
+
+test('timeout escalates when TERM is ignored and waits for close', async () => {
+  const child = createChild();
+  const signals = [];
+  child.stdout = new EventEmitter();
+  child.kill = (signal) => {
+    child.killed = true;
+    signals.push(signal);
+    if (signal === 'SIGKILL') setImmediate(() => child.emit('close', null, signal));
+    return true;
+  };
+  const result = await runProcessCaptured({ executable: 'slow', args: [] }, {
+    timeoutMs: 1, killGraceMs: 5, spawnImpl: () => child,
+  });
+  assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+  assert.equal(result.timedOut, true);
+  assert.equal(result.signal, 'SIGKILL');
+  assert.equal(result.ok, false);
 });

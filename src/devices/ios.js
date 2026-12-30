@@ -1,6 +1,6 @@
 // Copyright (c) 2026 bachbnt
 
-const childProcess = require('child_process');
+const { readProcessOutput } = require('../runner/spawn');
 
 function parseRuntime(runtime) {
   return runtime
@@ -28,7 +28,7 @@ function parseIOSDevices(output) {
 }
 
 function getIOSDevices(options = {}) {
-  const executeFileSync = options.executeFileSync || childProcess.execFileSync;
+  const executeFileSync = options.executeFileSync || readProcessOutput;
   try {
     const output = executeFileSync('xcrun', ['simctl', 'list', 'devices', 'available', '-j'], {
       encoding: 'utf8',

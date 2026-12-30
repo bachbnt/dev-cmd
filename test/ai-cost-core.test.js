@@ -235,10 +235,24 @@ test('line scanning works across block boundaries, with CRLF, and leaves an unte
   const result = await scanFile(file, {
     size, needles: ['"usage"'], chunkBytes: 37, onLine: (line) => seen.push(line),
   });
-  assert.equal(seen.length, lines.filter((line) => line.includes('"usage"')).length);
-  assert.equal(seen[0], lines[0]);
+  assert.deepEqual(seen, lines.filter((line) => line.includes('"usage"')));
   assert.equal(result.tail, '{"usage":999}');
   assert.equal(result.offset, size - '{"usage":999}'.length);
+});
+
+test('log scanning preserves multibyte lines and tail offsets when resuming with small blocks', async () => {
+  const prefix = 'skip\n';
+  const line = '{"usage":"chi phí 🚀"}';
+  const content = `${prefix}${line}\n${line}`;
+  const file = writeFile(path.join(tempDir(), 'log.jsonl'), content);
+  for (const chunkBytes of [1, 8, 1024]) {
+    const seen = [];
+    const result = await scanFile(file, {
+      start: prefix.length, size: Buffer.byteLength(content), needles: ['"usage"'], chunkBytes, onLine: (text) => seen.push(text),
+    });
+    assert.deepEqual(seen, [line]);
+    assert.deepEqual(result, { offset: Buffer.byteLength(`${prefix}${line}\n`), tail: line });
+  }
 });
 
 test('tables, money, and CSV render like aicost', async () => {

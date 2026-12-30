@@ -3,7 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { buildFrameworkCommands } = require('../src/commands/frameworks');
+const { buildFrameworkCommands, getFrameworkRequirements } = require('../src/commands/frameworks');
+const { validateFrameworkOptions } = require('../src/utils/args');
 const {
   buildAndroidCommands,
   buildIOSBootCommands,
@@ -150,6 +151,8 @@ test('Next and Nest arguments remain discrete', () => {
 });
 
 test('Angular CLI uses npx and forwards package-manager and git flags', () => {
+  assert.deepEqual(getFrameworkRequirements('angular', { packageManager: 'yarn' }), ['node', 'npx', 'yarn', 'git']);
+  assert.deepEqual(getFrameworkRequirements('angular', { git: false, noInstall: true }), ['node', 'npx']);
   assert.deepEqual(
     buildFrameworkCommands('angular', 'ng-app', {
       packageManager: 'npm',
@@ -159,9 +162,11 @@ test('Angular CLI uses npx and forwards package-manager and git flags', () => {
       {
         executable: 'npx',
         args: [
+          '--yes',
           '@angular/cli@latest',
           'new',
           'ng-app',
+          '--interactive=false',
           '--package-manager',
           'npm',
         ],
@@ -178,9 +183,11 @@ test('Angular CLI uses npx and forwards package-manager and git flags', () => {
       {
         executable: 'npx',
         args: [
+          '--yes',
           '@angular/cli@latest',
           'new',
           'ng-app',
+          '--interactive=false',
           '--package-manager',
           'pnpm',
           '--skip-git',
@@ -189,6 +196,43 @@ test('Angular CLI uses npx and forwards package-manager and git flags', () => {
       },
     ]
   );
+});
+
+test('Go initializes a new module with a runnable example and test, and optional Git', () => {
+  const target = 'example-app';
+  const runner = path.resolve(__dirname, '../src/recipes/action-runner.js');
+  const commands = buildFrameworkCommands('go', target);
+  assert.deepEqual(commands[0], { executable: process.execPath, args: [runner, 'mkdir', path.resolve(target), 'exclusive'] });
+  assert.deepEqual(commands[1], { executable: 'go', args: ['mod', 'init', '--', target], cwd: target });
+  for (const [index, file, expected] of [[2, 'main.go', /func main\(\)/], [3, 'main_test.go', /func Example\(\)/]]) {
+    assert.equal(commands[index].executable, process.execPath);
+    assert.deepEqual(commands[index].args.slice(0, 3), [runner, 'write', path.resolve(target, file)]);
+    assert.match(Buffer.from(commands[index].args[3], 'base64').toString(), expected);
+  }
+  assert.deepEqual(commands.slice(4), [{ executable: 'git', args: ['-C', target, 'init'] }]);
+  const override = buildFrameworkCommands('golang', target, { git: false, values: { module: 'example.com/team/app' } });
+  assert.deepEqual(override[1].args, ['mod', 'init', '--', 'example.com/team/app']);
+  assert.equal(override.length, 4);
+});
+
+test('Rust creates a binary with explicit VCS selection', () => {
+  for (const git of [true, false]) {
+    assert.deepEqual(buildFrameworkCommands('rust', 'my-cli', { git }), [
+      { executable: 'cargo', args: ['new', '--bin', '--vcs', git ? 'git' : 'none', 'my-cli'] },
+    ]);
+  }
+});
+
+test('Go and Rust requirements follow Git and reject unsupported scaffold presets', () => {
+  for (const [name, tool] of [['go', 'go'], ['rust', 'cargo']]) {
+    assert.deepEqual(getFrameworkRequirements(name), ['node', tool, 'git']);
+    assert.deepEqual(getFrameworkRequirements(name, { git: false }), ['node', tool]);
+    assert.doesNotThrow(() => validateFrameworkOptions(name, { git: false }));
+    for (const options of [{ typescript: true }, { packageManager: 'npm' }, { python: 'python3' }, { noInstall: true }, { eslint: false }]) {
+      assert.throws(() => validateFrameworkOptions(name, options), /does not support/);
+    }
+    assert.throws(() => buildFrameworkCommands(name, 'demo', { values: { unexpected: 'value' } }), /does not define input/);
+  }
 });
 
 test('Python frameworks create a virtual environment and install the project', () => {

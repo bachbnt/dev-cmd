@@ -101,6 +101,10 @@ async function handleTrust(context) {
     p.outro('This profile is already trusted.');
     return 0;
   }
+  if (options.dryRun) {
+    p.outro('Dry run. Profile trust unchanged.');
+    return 0;
+  }
   if (!options.yes) {
     const approved = await p.confirm({ message: 'Trust this profile and allow DevCmd to run these commands?' });
     if (p.isCancel(approved) || !approved) {

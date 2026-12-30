@@ -44,7 +44,7 @@ function validateFrameworkOptions(command, options, definitions = frameworkDefin
 
 function validateProjectName(target) {
   if (!target) throw new Error('Project name is required.');
-  if (!/^[A-Za-z0-9._-]+$/.test(target)) {
+  if (typeof target !== 'string' || target === '..' || !/^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(target)) {
     throw new Error('Invalid project name. Use only letters, numbers, dots, underscores, and hyphens.');
   }
 }

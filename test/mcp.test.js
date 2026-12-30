@@ -144,8 +144,25 @@ test('MCP scaffold_project defaults to a dry run and validates input', async () 
   }
 });
 
+test('MCP previews the Go alias and Rust without creating a directory', async () => {
+  const directory = tempDir();
+  for (const [framework, values, matcher] of [
+    ['golang', { module: 'example.com/demo' }, /go mod init -- example\.com\/demo/],
+    ['rust', {}, /cargo new --bin --vcs none demo/],
+  ]) {
+    const result = data(await callTool('scaffold_project', { directory, framework, name: 'demo', git: false, values }));
+    assert.equal(result.ok, true, result.output);
+    assert.match(result.output, matcher);
+    assert.equal(fs.existsSync(path.join(directory, 'demo')), false);
+  }
+});
+
 test('MCP list_frameworks includes capabilities', async () => {
   const frameworks = data(await callTool('list_frameworks', {}));
+  const go = frameworks.find((item) => item.name === 'go');
+  assert.equal(go.inputs.module.default, '{target}');
+  assert.deepEqual(go.aliases, ['golang']);
+  assert.ok(frameworks.some((item) => item.name === 'rust'));
   const next = frameworks.find((framework) => framework.name === 'next');
   assert.ok(next.capabilities);
   assert.equal(next.source, 'built-in');

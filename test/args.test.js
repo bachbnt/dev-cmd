@@ -136,6 +136,7 @@ test('framework validation enforces capabilities', () => {
 
 test('project name validation rejects shell metacharacters', () => {
   assert.doesNotThrow(() => validateProjectName('safe-app_1.0'));
+  for (const name of ['..', '-flag', '--version']) assert.throws(() => validateProjectName(name), /Invalid project name/);
   assert.throws(() => validateProjectName('app;rm -rf'), /Invalid project name/);
   assert.throws(() => validateProjectName(''), /required/);
 });

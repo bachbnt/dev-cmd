@@ -33,13 +33,11 @@ function resolvePeriod(period, options, today) {
   if ((options.since || options.until) && period !== 'report' && !options.history) {
     throw new Error('--since and --until are only valid with `dev ai report` or --history.');
   }
-  if (period === 'today') return { since: today, until: undefined, groupBy: 'project' };
-  if (period === 'week') return { since: parseDate('7d', today), until: undefined, groupBy: 'day' };
-  if (period === 'month') return { since: `${today.slice(0, 7)}-01`, until: undefined, groupBy: 'day' };
+  const start = { today, week: parseDate('7d', today), month: `${today.slice(0, 7)}-01` }[period];
   return {
-    since: options.since ? parseDate(options.since, today) : undefined,
+    since: options.since ? parseDate(options.since, today) : start,
     until: options.until ? parseDate(options.until, today) : undefined,
-    groupBy: 'day',
+    groupBy: period === 'today' ? 'project' : 'day',
   };
 }
 
@@ -49,7 +47,7 @@ function clientList(config) {
 
 function buildPlan(context) {
   const { options, positionals, config } = context;
-  const period = positionals[0] || 'month';
+  const period = positionals[0] || (options.history ? 'report' : 'month');
   if (!AI_PERIODS.includes(period) || (period !== 'clients' && positionals.length > 1)) {
     throw new Error(`Usage: dev ai [${AI_PERIODS.join('|')}] [options]. Run dev help for the options.`);
   }
@@ -154,6 +152,21 @@ function exportSnapshot(context, plan, snapshot, notes) {
   };
 }
 
+function refreshHistory(plan, usages, prices, { scanSince, firstRun, writeSnapshot, notes }) {
+  const file = plan.paths.aiDailyFile;
+  const snapshot = loadSnapshot(file);
+  const changed = mergeSnapshot(snapshot, aggregate(usages, prices, plan.query, scanSince));
+  if (writeSnapshot && (changed > 0 || firstRun)) {
+    try {
+      saveSnapshot(file, snapshot);
+      if (firstRun) notes.push(`Daily totals are kept in ${file}, so history survives when a tool deletes its logs.`);
+    } catch (error) {
+      notes.push(`Could not save daily history: ${error.message}`);
+    }
+  }
+  return snapshot;
+}
+
 async function collectAi(context) {
   const { options, config = {} } = context;
   if (options.notify && !options.check) throw new Error('--notify works with --check: dev ai --check --notify');
@@ -186,11 +199,11 @@ async function collectAi(context) {
   }
   if (options.importSnapshot) return importSnapshot(context, plan);
 
-  const imported = machines.listImported(homeDir);
   const wantsBudget = plan.budgetUsd !== undefined || options.check || options.short || options.efficiency;
   const writeSnapshot = snapshotAllowed(options);
-  const firstRun = writeSnapshot && !fs.existsSync(paths.aiDailyFile);
   const needsHistory = plan.history || options.machines || options.exportSnapshot;
+  const useSnapshot = writeSnapshot || needsHistory;
+  const firstRun = useSnapshot && !fs.existsSync(paths.aiDailyFile);
 
   // How far back the logs must be read. Reading everything is slow only the first time (the scan
   // cache makes later runs read just the new bytes); the first run also backfills the history.
@@ -203,10 +216,13 @@ async function collectAi(context) {
   }
   if (firstRun) scanSince = undefined;
 
+  // An empty enabled list means all tools. A report may request additional
+  // tools without including their spend in the configured budget.
+  const scanTools = wantsBudget && enabled.length ? [...new Set([...enabled, ...query.tools])] : enabled;
   const { usages, stats } = await scan({
     homeDir,
     dirs: { claude: options.claudeDir, codex: options.codexDir },
-    tools: wantsBudget ? enabled : query.tools,
+    tools: wantsBudget ? scanTools : query.tools,
     roots: config.aiSourceRoots,
     modifiedSince: scanSince ? modifiedSince({ since: scanSince, offsetMinutes }) : undefined,
     cacheFile: options.noCache ? undefined : paths.aiScanCacheFile,
@@ -216,19 +232,13 @@ async function collectAi(context) {
   // or a tool you asked for by name.
   stats.missing = stats.missing.filter((tool) => (query.tools.length > 0 ? query.tools.includes(tool) : ['claude', 'codex'].includes(tool)));
 
-  const notes = [...priceNotes(builtIn, config, today)];
-  const snapshot = loadSnapshot(paths.aiDailyFile);
-  const changed = mergeSnapshot(snapshot, aggregate(usages, prices, { offsetMinutes }, scanSince));
-  if (writeSnapshot && (changed > 0 || firstRun)) {
-    try {
-      saveSnapshot(paths.aiDailyFile, snapshot);
-      if (firstRun) notes.push(`Daily totals are kept in ${paths.aiDailyFile}, so history survives when a tool deletes its logs.`);
-    } catch (error) {
-      notes.push(`Could not save daily history: ${error.message}`);
-    }
-  }
+  const notes = priceNotes(builtIn, config, today);
+  const snapshot = useSnapshot
+    ? refreshHistory(plan, usages, prices, { scanSince, firstRun, writeSnapshot, notes })
+    : undefined;
 
   if (options.exportSnapshot) return exportSnapshot(context, plan, snapshot, notes);
+  const imported = plan.history || options.machines ? machines.listImported(homeDir) : [];
   if (options.machines) {
     const rows = [
       { machine: config.aiMachine ?? '(this computer)', local: true, ...machines.summarize(snapshot) },
@@ -239,8 +249,9 @@ async function collectAi(context) {
 
   let budget;
   if (wantsBudget) {
-    budget = budgetStatus(monthSpend(usages, prices, { today, offsetMinutes }), { today, budgetUsd: plan.budgetUsd });
-    budget.anomaly = detectAnomaly(usages, prices, {
+    const budgetUsages = enabled.length ? usages.filter((usage) => enabled.includes(usage.tool)) : usages;
+    budget = budgetStatus(monthSpend(budgetUsages, prices, { today, offsetMinutes }), { today, budgetUsd: plan.budgetUsd });
+    budget.anomaly = detectAnomaly(budgetUsages, prices, {
       today, offsetMinutes, factor: configValue(config, 'aiAnomalyFactor'), minUsd: configValue(config, 'aiAnomalyMinUsd'),
     });
   }

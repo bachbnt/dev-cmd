@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSyncProcess } = require('../runner/spawn');
 
-// Shared safety checks for every command that deletes files (`dev clean` today; `dev prune` later).
+// Shared safety checks for dev clean and dev prune.
 
 // True when `candidate` is `root` itself or lies inside it, comparing real path text. Does not touch
 // the file system, so callers resolve symlinks first when that matters.
@@ -23,6 +23,22 @@ function listTrackedFiles(root, { spawnSync = spawnSyncProcess } = {}) {
   });
   if (result.error || result.status !== 0) return undefined;
   return result.stdout.split('\0').filter(Boolean).sort();
+}
+
+// A failed ls-files can mean either a standalone project or an unreadable
+// repository. A .git directory or worktree file in any parent protects the project.
+function projectTracking(root, { spawnSync, fsImpl = fs } = {}) {
+  const tracked = listTrackedFiles(root, { spawnSync });
+  if (tracked !== undefined) return { tracked };
+  let dir = path.resolve(root);
+  for (;;) {
+    if (fsImpl.existsSync(path.join(dir, '.git'))) {
+      return { trackingError: 'Could not read tracked files in the Git repository. Check git ls-files before cleaning.' };
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return {};
+    dir = parent;
+  }
 }
 
 function toPosix(relativePath) {
@@ -138,5 +154,5 @@ function assertRemovable(target, {
 }
 
 module.exports = {
-  assertRemovable, isGitIgnored, isInside, isTracked, lastCommitAgeDays, listTrackedFiles, protectedPaths, protectedReason,
+  assertRemovable, isGitIgnored, isInside, isTracked, lastCommitAgeDays, listTrackedFiles, projectTracking, protectedPaths, protectedReason,
 };

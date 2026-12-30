@@ -6,7 +6,7 @@ const { getCompletion } = require('./commands/completion');
 const { getCommand } = require('./cli/commands');
 const { printHelp } = require('./cli/help');
 const { parseArgs, validateCommandFlags } = require('./utils/args');
-const { getRecipeDefinitions, loadRecipeRegistry } = require('./recipes');
+const { getRecipeDefinitions, loadRecipeRegistry, resolveRecipe } = require('./recipes');
 const { loadOpenerRegistry } = require('./openers');
 
 // Handler modules load on first use, so a command only pays for the code it runs.
@@ -36,10 +36,12 @@ async function main(argv) {
     return 1;
   }
 
-  const { command, options, positionals } = parsed;
+  const { options, positionals } = parsed;
+  let { command } = parsed;
   try {
     const validatingRecipe = command === 'recipes' && positionals[0] === 'validate';
     recipeRegistry = loadRecipeRegistry({ includeUser: !validatingRecipe });
+    command = resolveRecipe(recipeRegistry, command)?.name ?? command;
     definitions = getRecipeDefinitions(recipeRegistry);
     const validatingOpener = command === 'openers' && positionals[0] === 'validate';
     openerRegistry = loadOpenerRegistry({ includeUser: !validatingOpener });
